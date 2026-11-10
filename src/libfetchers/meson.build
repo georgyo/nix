@@ -39,6 +39,9 @@ deps_public += nlohmann_json
 libgit2 = dependency('libgit2', version : '>= 1.9')
 deps_private += libgit2
 
+zstd = dependency('libzstd', version : '>= 1.4.0')
+deps_private += zstd
+
 subdir('nix-meson-build-support/common')
 
 sources = [ config_priv_h ] + files(
@@ -61,6 +64,7 @@ sources = [ config_priv_h ] + files(
   'provenance.cc',
   'register-library-versions.cc',
   'registry.cc',
+  'tarball-cache.cc',
   'tarball.cc',
 )
 

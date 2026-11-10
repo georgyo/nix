@@ -8,7 +8,7 @@
 #include "nix/util/types.hh"
 #include "nix/store/store-api.hh"
 #include "nix/fetchers/git-utils.hh"
-#include "nix/fetchers/merkle-tar-adapter.hh"
+#include "nix/fetchers/tarball-cache.hh"
 #include "nix/fetchers/fetch-settings.hh"
 #include "nix/fetchers/provenance.hh"
 
@@ -144,7 +144,10 @@ static std::optional<DownloadTarballResult> downloadTarball_(
         }
     }
 
-    Cache::Key cacheKey{"tarball", {{"url", urlS}}};
+    /* Use the canonical encoding of the URL as the cache key, since
+       the same URL can reach us in different encodings (e.g. `+`
+       vs. `%2B`). */
+    Cache::Key cacheKey{"tarball", {{"url", url.to_string()}}};
 
     auto cached = settings.getCache()->lookupExpired(cacheKey);
 
@@ -154,11 +157,11 @@ static std::optional<DownloadTarballResult> downloadTarball_(
             .treeHash = treeHash,
             .lastModified = (time_t) getIntAttr(infoAttrs, "lastModified"),
             .immutableUrl = maybeGetStrAttr(infoAttrs, "immutableUrl"),
-            .accessor = settings.getTarballCache()->getAccessor(treeHash, {}, displayPrefix),
+            .accessor = settings.getTarballCache()->getAccessor(treeHash, displayPrefix),
         };
     };
 
-    if (cached && !settings.getTarballCache()->hasObject(getRevAttr(cached->value, "treeHash")))
+    if (cached && !settings.getTarballCache()->hasTree(getRevAttr(cached->value, "treeHash")))
         cached.reset();
 
     if (cached && !cached->expired)
@@ -179,7 +182,8 @@ static std::optional<DownloadTarballResult> downloadTarball_(
 
     // TODO: fall back to cached value if download fails.
 
-    auto act = std::make_unique<Activity>(*logger, lvlInfo, actUnknown, fmt("unpacking '%s' into the Git cache", url));
+    auto act =
+        std::make_unique<Activity>(*logger, lvlInfo, actUnknown, fmt("unpacking '%s' into the tarball cache", url));
 
     AutoDelete cleanupTemp;
 
@@ -202,8 +206,7 @@ static std::optional<DownloadTarballResult> downloadTarball_(
     })
                                                                                     : TarArchive{*source};
     auto tarballCache = settings.getTarballCache();
-    auto writerPool = settings.getTarballWriterPool();
-    auto parseSink = merkle::makeTarSink(*writerPool);
+    auto parseSink = tarballCache->getTarSink();
     auto lastModified = unpackTarfileToSink(archive, *parseSink);
     auto tree = parseSink->flush();
 
@@ -225,9 +228,16 @@ static std::optional<DownloadTarballResult> downloadTarball_(
             infoAttrs.insert_or_assign("immutableUrl", *res->immutableUrl);
     }
 
-    /* Insert a cache entry for every URL in the redirect chain. */
+    /* Insert a cache entry for every URL in the redirect chain. Curl
+       returns redirect targets verbatim, so canonicalise them. */
     for (auto & url : res->urls) {
-        cacheKey.second.insert_or_assign("url", url);
+        std::string canonicalUrl;
+        try {
+            canonicalUrl = parseURL(url).to_string();
+        } catch (BadURL &) {
+            canonicalUrl = url;
+        }
+        cacheKey.second.insert_or_assign("url", canonicalUrl);
         settings.getCache()->upsert(cacheKey, infoAttrs);
     }
 

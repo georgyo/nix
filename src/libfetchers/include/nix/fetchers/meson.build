@@ -13,5 +13,6 @@ headers = files(
   'merkle-tar-adapter.hh',
   'provenance.hh',
   'registry.hh',
+  'tarball-cache.hh',
   'tarball.hh',
 )

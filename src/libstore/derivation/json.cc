@@ -285,7 +285,7 @@ nix::derivation::Derivation<Inputs> adl_serializer<nix::derivation::Derivation<I
             }(),
         .structuredAttrs = [&]() -> std::optional<StructuredAttrs> {
             if (auto structuredAttrs = get(json, "structuredAttrs"))
-                return StructuredAttrs{*structuredAttrs};
+                return StructuredAttrs::fromJSON(*structuredAttrs);
             return std::nullopt;
         }(),
         .name = getString(valueAt(json, "name")),

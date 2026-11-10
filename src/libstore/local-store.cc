@@ -1184,6 +1184,33 @@ static bool existsAndIsOwnedBySelf(const std::filesystem::path & path)
     return true;
 }
 
+/**
+ * Move a path that was restored in a temporary directory in the store to its
+ * final location. The caller must canonicalise `realPath` afterwards, since
+ * the fallback below doesn't preserve permissions.
+ */
+static void moveTempPathIntoStore(
+    const std::filesystem::path & tempPath, const std::filesystem::path & realPath, RestoreSinkHooks * hooks)
+{
+    try {
+        /* movePath and not renameFile because at this point the top-level directory is read-only. */
+        movePath(tempPath, realPath);
+    } catch (const SystemError & e) {
+        if (!e.is(std::errc::cross_device_link))
+            throw;
+
+        /* This can happen even though both paths are on the same filesystem, e.g. with overlayfs
+           (https://github.com/NixOS/nix/issues/6262). So we can't copy to a temporary location and rename that to
+           `realPath`, since that rename would fail in the same way. Copy directly to `realPath` instead. */
+        warn("can't rename %s as %s, copying instead", PathFmt(tempPath), PathFmt(realPath));
+        RestoreSink copySink{/*startFsync=*/false, hooks};
+        copySink.dstPath = realPath;
+        AutoDelete delRealPath(realPath);
+        copyRecursive(*makeFSSourceAccessor(tempPath), CanonPath::root, copySink, CanonPath::root);
+        delRealPath.cancel();
+    }
+}
+
 void LocalStore::doAddToStore(const ValidPathInfo & info, Source & source, RepairFlag repair)
 {
     const LocalSettings & localSettings = config->getLocalSettings();
@@ -1264,25 +1291,14 @@ void LocalStore::doAddToStore(const ValidPathInfo & info, Source & source, Repai
     /* Now that the content address / signed NAR contents is checked, we can move the path into place.
        TODO: We should use atomic exchange (RENAME_EXCHANGE and renamex_np with RENAME_SWAP) if possible. */
 
+    /* The contents are about to change, so a previous unpacking can't be reused. */
+    deletePath(unpackedMarkerFor(realPath));
+
     /* Delete the path for good measure even if not repairing. */
     deletePath(realPath);
 
-    try {
-        /* movePath and not renameFile because at this point the top-level directory is
-           read-only. */
-        movePath(tempPath, realPath);
-    } catch (const SystemError & e) {
-        if (!e.is(std::errc::cross_device_link))
-            throw;
-
-        /* Apparently this can happen even on the same filesystem (and the paths that are renamed above
-           are on the same filesystem) with overlayfs https://github.com/NixOS/nix/issues/6262.
-           Since we couldn't rename, this won't be atomic and we have to gradually copy to the realPath. */
-        warn("can't rename %s as %s, copying instead", PathFmt(tempPath), PathFmt(realPath));
-        RestoreSink copySink{/*startFsync=*/false, /*hooks=*/canonicalisingRestoreHooks.get()};
-        copySink.dstPath = realPath;
-        copyRecursive(*makeFSSourceAccessor(tempPath), CanonPath::root, copySink, CanonPath::root);
-    }
+    /* Move the temporary path we restored above. */
+    moveTempPathIntoStore(tempPath, realPath, canonicalisingRestoreHooks.get());
 
     /* Clean up the staging directory. */
     delTempDir.deletePath();
@@ -1619,6 +1635,9 @@ StorePath LocalStore::addToStoreFromDump(
         /* The path may have been created by another process in the meantime, so check again. */
         if (repair || !isValidPathUncached(dstPath)) {
 
+            /* The contents are about to change, so a previous unpacking can't be reused. */
+            deletePath(unpackedMarkerFor(realPath));
+
             deletePath(realPath);
 
             autoGC();
@@ -1644,23 +1663,7 @@ StorePath LocalStore::addToStoreFromDump(
                 }
             } else {
                 /* Move the temporary path we restored above. */
-                try {
-                    /* movePath and not renameFile because at this point the top-level directory is
-                       read-only. */
-                    movePath(tempPath, realPath);
-                } catch (const SystemError & e) {
-                    if (!e.is(std::errc::cross_device_link))
-                        throw;
-
-                    /* Apparently this can happen even on the same filesystem (and the paths that are renamed above
-                       are on the same filesystem) with overlayfs https://github.com/NixOS/nix/issues/6262.
-                       Since we couldn't rename, this won't be atomic and we have to gradually copy to the realPath. */
-                    warn("can't rename %s as %s, copying instead", PathFmt(tempPath), PathFmt(realPath));
-                    RestoreSink copySink{/*startFsync=*/false, /*hooks=*/canonicalisingRestoreHooks.get()};
-                    copySink.dstPath = realPath;
-                    copyRecursive(*makeFSSourceAccessor(tempPath), CanonPath::root, copySink, CanonPath::root);
-                    delTempDir->deletePath();
-                }
+                moveTempPathIntoStore(tempPath, realPath, canonicalisingRestoreHooks.get());
             }
 
             /* For computing the nar hash. In recursive SHA-256 mode, this
@@ -1853,10 +1856,8 @@ LocalStore::VerificationResult LocalStore::verifyAllValidPaths(RepairFlag repair
      */
     for (auto & i : DirectoryIterator{config->realStoreDir.get()}) {
         checkInterrupt();
-        try {
-            storePathsInStoreDir.insert({i.path().filename().string()});
-        } catch (BadStorePath &) {
-        }
+        if (auto storePath = StorePath::parse(i.path().filename().string()))
+            storePathsInStoreDir.insert(std::move(*storePath));
     }
 
     /* Check whether all valid paths actually exist. */
