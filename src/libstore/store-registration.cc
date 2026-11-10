@@ -7,6 +7,7 @@
 #include "nix/util/thread-pool.hh"
 #include "nix/util/current-process.hh"
 #include "nix/util/sync.hh"
+#include "nix/util/system-error.hh"
 
 #include <filesystem>
 

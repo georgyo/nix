@@ -407,64 +407,53 @@ public:
     {
         auto state(state_.lock());
 
-        if (type == resFileLinked) {
+        switch (type) {
+        case resFileLinked: {
             state->filesLinked++;
             state->bytesLinked += getI(fields, 0).value_or(0);
-            update(*state);
+            break;
         }
-
-        else if (type == resBuildLogLine || type == resPostBuildLogLine) {
+        case resBuildLogLine:
+        case resPostBuildLogLine: {
             auto line = getS(fields, 0);
             if (!line)
                 return;
             auto lastLine = chomp(*line);
             auto i = state->its.find(act);
-            assert(i != state->its.end());
-            ActInfo info = *i->second;
+            if (i == state->its.end())
+                return;
+            ActInfo & info = *i->second;
             if (printBuildLogs) {
-                auto suffix = "> ";
-                if (type == resPostBuildLogLine) {
-                    suffix = " (post)> ";
-                }
+                const char * suffix = (type == resPostBuildLogLine) ? " (post)> " : "> ";
                 log(*state, lvlInfo, ANSI_FAINT + info.name.value_or("unnamed") + suffix + ANSI_NORMAL + lastLine);
+                return; /* No need to update(). */
             } else {
-                if (printMultiline)
-                    /* Keep the activity in place, so that the lines
-                       of the progress display don't jump around. */
-                    i->second->lastLine = lastLine;
-                else {
-                    /* Move the activity to the end, so that it's the
-                       one shown on the progress bar. */
-                    state->activities.erase(i->second);
-                    info.lastLine = lastLine;
-                    state->activities.emplace_back(info);
-                    i->second = std::prev(state->activities.end());
-                }
-                update(*state);
+                if (!printMultiline)
+                    /* Move the activity to the end, so that it's the one shown on the progress bar. (In multi-line
+                       mode, keep it in place, so that the lines of the progress display don't jump around.) Modify
+                       the lastLine in-place without invalidating iterators. */
+                    state->activities.splice(state->activities.end(), state->activities, i->second);
+                info.lastLine = lastLine;
             }
+            break;
         }
-
-        else if (type == resUntrustedPath) {
+        case resUntrustedPath:
             state->untrustedPaths++;
-            update(*state);
-        }
-
-        else if (type == resCorruptedPath) {
+            break;
+        case resCorruptedPath:
             state->corruptedPaths++;
-            update(*state);
-        }
-
-        else if (type == resSetPhase) {
+            break;
+        case resSetPhase: {
             auto phase = getS(fields, 0);
             if (!phase)
                 return;
             auto i = state->its.find(act);
-            assert(i != state->its.end());
+            if (i == state->its.end())
+                return;
             i->second->phase = *phase;
-            update(*state);
+            break;
         }
-
-        else if (type == resProgress) {
+        case resProgress: {
             auto done = getI(fields, 0);
             auto expected = getI(fields, 1);
             auto running = getI(fields, 2);
@@ -472,41 +461,57 @@ public:
             if (!done || !expected || !running || !failed)
                 return;
             auto i = state->its.find(act);
-            assert(i != state->its.end());
+            if (i == state->its.end())
+                return;
             ActInfo & actInfo = *i->second;
             actInfo.done = *done;
             actInfo.expected = *expected;
             actInfo.running = *running;
             actInfo.failed = *failed;
-            update(*state);
+            break;
         }
-
-        else if (type == resSetExpected) {
+        case resSetExpected: {
             auto expectedType = getI(fields, 0);
             auto expected = getI(fields, 1);
             if (!expectedType || !expected)
                 return;
             auto i = state->its.find(act);
-            assert(i != state->its.end());
+            if (i == state->its.end())
+                return;
             ActInfo & actInfo = *i->second;
             auto type = (ActivityType) *expectedType;
             auto & j = actInfo.expectedByType[type];
             state->activitiesByType[type].expected -= j;
             j = *expected;
             state->activitiesByType[type].expected += j;
-            update(*state);
+            break;
         }
-
-        else if (type == resFetchStatus) {
+        case resFetchStatus: {
             auto lastLine = getS(fields, 0);
             if (!lastLine)
                 return;
             auto i = state->its.find(act);
-            assert(i != state->its.end());
+            if (i == state->its.end())
+                return;
             ActInfo & actInfo = *i->second;
             actInfo.lastLine = *lastLine;
-            update(*state);
+            break;
         }
+        case resFetchToStore:
+            /* TODO: Do something to render this maybe? */
+            return;
+        case resBuildResult:
+        case resHashMismatch:
+        case resHttpStatus:
+            /* Not shown on the progress bar. */
+            return;
+        default:
+            /* Everything else can't happen (almost) because ResultType is a plain
+               enum and it would be UB. */
+            return;
+        }
+
+        update(*state);
     }
 
     void update(State & state) noexcept
@@ -967,7 +972,7 @@ public:
 
 std::unique_ptr<Logger> makeProgressBar(bool multiline)
 {
-    return std::make_unique<ProgressBar>(isTTY(), multiline);
+    return std::make_unique<ProgressBar>(shouldANSI(), multiline);
 }
 
 } // namespace nix

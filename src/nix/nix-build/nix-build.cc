@@ -33,8 +33,7 @@
 #include "nix/store/build.hh"
 #include "nix/util/fun.hh"
 #include "man-pages.hh"
-
-extern char ** environ __attribute__((weak));
+#include "nix/util/system-error.hh"
 
 namespace nix {
 
@@ -658,17 +657,9 @@ static void main_nix_build(int argc, char ** argv)
         vomit("Sourcing nix-shell with file %s and contents:\n%s", rcfile, rc);
         writeFile(rcfile, rc);
 
-        Strings envStrs;
-        for (auto & i : env)
-            /* TODO: Check that `i.first` doesn't contain an `=` sign. Or maybe factor out the environment
-               strings preparation code. */
-            envStrs.push_back(i.first + "=" + i.second);
-
         auto args = interactive ? Strings{"bash", "--rcfile", rcfile} : Strings{"bash", rcfile};
 
-        auto envPtrs = stringsToCharPtrs(envStrs);
-
-        environ = envPtrs.data();
+        replaceEnv(env);
 
         auto argPtrs = stringsToCharPtrs(args);
 

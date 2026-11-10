@@ -13,6 +13,7 @@
 #include "nix/util/file-system.hh"
 #include "nix/util/file-system-at.hh"
 #include "nix/store/posix-fs-canonicalise.hh"
+#include "nix/util/system-error.hh"
 
 #include "store-config-private.hh"
 
@@ -644,7 +645,8 @@ void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
         AutoCloseFD tmpDirFd;
         if (baseName.find("tmp-", 0) == 0) {
             /* TODO Reconsider whether Follow is the right choice, here */
-            tmpDirFd = openDirectory(realPath, FinalSymlink::Follow);
+            if (auto res = openDirectory(realPath, FinalSymlink::Follow))
+                tmpDirFd = std::move(res).value();
             if (!tmpDirFd || !lockFile(tmpDirFd.get(), ltWrite, false)) {
                 debug("skipping locked tempdir %s", PathFmt(realPath));
                 return;

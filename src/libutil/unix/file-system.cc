@@ -23,24 +23,39 @@
 #include "nix/util/environment-variables.hh"
 #include "nix/util/signals.hh"
 #include "nix/util/util.hh"
+#include "nix/util/system-error.hh"
 
 #include "util-unix-config-private.hh"
+#include "unix/unix-modes.hh"
+#include "../file-descriptor-private.hh"
 
 namespace nix {
 
-AutoCloseFD openDirectory(const std::filesystem::path & path, FinalSymlink finalSymlink)
+Result<AutoCloseFD, NativeError> openDirectory(const std::filesystem::path & path, FinalSymlink finalSymlink)
 {
-    return AutoCloseFD{open(
-        path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | (finalSymlink == FinalSymlink::Follow ? 0 : O_NOFOLLOW))};
+    return openResult(
+        ::open(
+            path.c_str(),
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC | (finalSymlink == FinalSymlink::Follow ? 0 : O_NOFOLLOW)));
 }
 
-AutoCloseFD openFileReadonly(const std::filesystem::path & path, FinalSymlink finalSymlink)
+Result<AutoCloseFD, NativeError> openDirectoryTraversable(const std::filesystem::path & path, FinalSymlink finalSymlink)
 {
-    return AutoCloseFD{
-        open(path.c_str(), O_RDONLY | O_CLOEXEC | (finalSymlink == FinalSymlink::Follow ? 0 : O_NOFOLLOW))};
+    return openResult(
+        ::open(
+            path.c_str(),
+            unix::traversableDirAccessMode | O_DIRECTORY | O_CLOEXEC
+                | (finalSymlink == FinalSymlink::Follow ? 0 : O_NOFOLLOW)));
 }
 
-AutoCloseFD openNewFileForWrite(const std::filesystem::path & path, mode_t mode, OpenNewFileForWriteParams params)
+Result<AutoCloseFD, NativeError> openFileReadonly(const std::filesystem::path & path, FinalSymlink finalSymlink)
+{
+    return openResult(
+        ::open(path.c_str(), O_RDONLY | O_CLOEXEC | (finalSymlink == FinalSymlink::Follow ? 0 : O_NOFOLLOW)));
+}
+
+Result<AutoCloseFD, NativeError>
+openNewFileForWrite(const std::filesystem::path & path, mode_t mode, OpenNewFileForWriteParams params)
 {
     auto flags = (params.writeOnly ? O_WRONLY : O_RDWR) | O_CREAT | O_CLOEXEC;
     if (params.truncateExisting) {
@@ -50,7 +65,7 @@ AutoCloseFD openNewFileForWrite(const std::filesystem::path & path, mode_t mode,
     } else {
         flags |= O_EXCL; /* O_CREAT | O_EXCL already ensures that symlinks are not followed. */
     }
-    return AutoCloseFD{open(path.c_str(), flags, mode)};
+    return openResult(::open(path.c_str(), flags, mode));
 }
 
 std::filesystem::path descriptorToPath(Descriptor fd)
@@ -173,9 +188,9 @@ static void _deletePath(
     }
 #endif
 
-    auto name = CanonPath::fromFilename(path.filename().native());
+    auto name = OsFilename::fromPathThrowing(path.filename());
 
-    auto st_ = maybeFstatat(parentfd, name.rel());
+    auto st_ = maybeFstatat(parentfd, OsCanonPath{name});
     if (!st_)
         return;
     auto & st = *st_;
@@ -210,7 +225,7 @@ static void _deletePath(
         /* Make the directory accessible, but only if we really need to. */
         if (needsPermissionChange)
             try {
-                unix::fchmodatTryNoFollow(parentfd, name, st.st_mode | PERM_MASK);
+                unix::fchmodatTryNoFollow(parentfd, OsCanonPath{name}, st.st_mode | PERM_MASK);
             } catch (SysError & e) {
                 e.addTrace({}, "while making directory %1% accessible for deletion", PathFmt(path));
                 if (e.errNo == EOPNOTSUPP)
@@ -218,7 +233,7 @@ static void _deletePath(
                 throw;
             }
 
-        int fd = openat(parentfd, name.rel_c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        int fd = openat(parentfd, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         if (fd == -1)
             throw SysError("opening directory %1%", PathFmt(path));
         AutoCloseDir dir(fdopendir(fd));
@@ -238,7 +253,7 @@ static void _deletePath(
     }
 
     int flags = S_ISDIR(st.st_mode) ? AT_REMOVEDIR : 0;
-    if (unlinkat(parentfd, name.rel_c_str(), flags) == -1) {
+    if (unlinkat(parentfd, name.c_str(), flags) == -1) {
         if (errno == ENOENT)
             return;
         try {
@@ -258,12 +273,15 @@ static void _deletePath(const std::filesystem::path & path, uint64_t & bytesFree
     auto parentDirPath = path.parent_path();
     assert(parentDirPath != path);
 
-    AutoCloseFD dirfd = openDirectory(parentDirPath);
-    if (!dirfd) {
-        if (errno == ENOENT)
+    /* It's ok to follow symlinks in the parent since we only need to
+       ensure that there's no TOCTOU when traversing inside the path. */
+    auto dirfdOrError = openDirectory(parentDirPath, FinalSymlink::Follow);
+    if (!dirfdOrError) {
+        if (dirfdOrError.error() == ENOENT)
             return;
-        throw SysError("opening directory %s", PathFmt(parentDirPath));
+        throw SysError(dirfdOrError.error(), "opening directory %s", PathFmt(parentDirPath));
     }
+    auto dirfd = std::move(dirfdOrError).value();
 
     std::exception_ptr ex;
 

@@ -2,6 +2,7 @@
 #include "nix/util/file-system-at.hh"
 #include "nix/util/signals.hh"
 #include "nix/util/util.hh"
+#include "nix/util/system-error.hh"
 
 #ifdef __APPLE__
 #  include <libproc.h> /* For closeExtraFDs. */
@@ -65,10 +66,18 @@ size_t write(Descriptor fd, std::span<const std::byte> buffer, bool allowInterru
 
 AutoCloseFD dupDescriptor(Descriptor fd)
 {
-    int newFd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
-    if (newFd == -1)
+    AutoCloseFD newFd = ::fcntl(fd, F_DUPFD_CLOEXEC, 0);
+    if (!newFd)
         throw SysError("duplicating file descriptor");
-    return AutoCloseFD{newFd};
+    return newFd;
+}
+
+AutoCloseFD openNullFD()
+{
+    AutoCloseFD fd = ::open("/dev/null", O_RDWR | O_CLOEXEC);
+    if (!fd)
+        throw SysError("opening '/dev/null'");
+    return fd;
 }
 
 //////////////////////////////////////////////////////////////////////
@@ -221,6 +230,14 @@ void closeOnExec(Descriptor fd)
     int prev;
     if ((prev = fcntl(fd, F_GETFD, 0)) == -1 || fcntl(fd, F_SETFD, prev | FD_CLOEXEC) == -1)
         throw SysError("setting close-on-exec flag");
+}
+
+Result<off_t, NativeError> seek(Descriptor fd, off_t offset, int whence)
+{
+    off_t res = ::lseek(fd, offset, whence);
+    if (res == -1)
+        return outcome::failure(errno);
+    return outcome::success(res);
 }
 
 void syncDescriptor(Descriptor fd)

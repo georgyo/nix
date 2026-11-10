@@ -10,6 +10,7 @@
 #include "nix/util/unix-domain-socket.hh"
 #include "nix/util/exit.hh"
 #include "nix/util/json-utils.hh"
+#include "nix/util/system-error.hh"
 
 #include <atomic>
 #include <sstream>
@@ -108,6 +109,11 @@ void Logger::writeToStdout(std::string_view s)
     writeFull(standard_out, "\n");
 }
 
+void Logger::writeStyledToStdout(std::string_view s)
+{
+    writeToStdout(shouldANSI(StandardOutputStream::Stdout) ? s : std::string_view{stripANSIEscapes(s)});
+}
+
 Logger::Suspension Logger::suspend()
 {
     pause();
@@ -134,7 +140,7 @@ public:
         : printBuildLogs(printBuildLogs)
     {
         systemd = getEnv("IN_SYSTEMD") == "1";
-        tty = isTTY();
+        tty = shouldANSI();
     }
 
     bool isVerbose() override

@@ -4,6 +4,8 @@
 #include "nix/util/sync.hh"
 #include "nix/util/memory-source-accessor.hh"
 #include "nix/util/signals.hh"
+#include "nix/util/util.hh"
+#include "nix/util/system-error.hh"
 
 #include <boost/unordered/concurrent_flat_map.hpp>
 
@@ -11,6 +13,8 @@
 
 #ifndef _WIN32
 #  include <sys/resource.h>
+
+#  include "unix/unix-modes.hh"
 #endif
 
 namespace nix {
@@ -206,7 +210,7 @@ private:
     AutoCloseFD dirFd;
     std::filesystem::path fsPath;
 
-    std::shared_ptr<Sync<LRUCache<CanonPath, ref<AutoCloseFD>>>> dirFdCache;
+    std::shared_ptr<Sync<LRUCache<OsCanonPath, ref<AutoCloseFD>>>> dirFdCache;
 
     static inline std::atomic<unsigned> globalDirFdCount = 0;
 
@@ -240,7 +244,7 @@ private:
         }
     }
 
-    void insertIntoDirFdCache(const CanonPath & key, ref<AutoCloseFD> fd)
+    void insertIntoDirFdCache(const OsCanonPath & key, ref<AutoCloseFD> fd)
     {
         assert(dirFdCache);
         auto cache = dirFdCache->lock();
@@ -270,8 +274,11 @@ private:
 
         /**
          * `path.parent()`, so that callers don't recompute it (which copies a string).
+         *
+         * OS-native, because its main use is as a `dirFdCache` key; convert
+         * with `toPortable()` for display.
          */
-        std::optional<CanonPath> parent;
+        std::optional<OsCanonPath> parent;
 
         /**
          * Whether `fdOwning` came out of `dirFdCache` under exactly `parent`.
@@ -281,10 +288,12 @@ private:
 
     /**
      * Get the parent directory of path.
+     *
+     * @return The opened parent, or on failure the native error code.
      */
-    OpenedParent openParent(const CanonPath & path);
+    Result<OpenedParent, NativeError> openParent(const CanonPath & path);
 
-    std::function<void(AutoCloseFD, CanonPath)> makeDirFdCallback();
+    std::function<void(AutoCloseFD, OsCanonPath)> makeDirFdCallback();
 
     AutoCloseFD openSubdirectory(const CanonPath & path);
 
@@ -299,7 +308,7 @@ public:
         setPathDisplay(fsPath.generic_string());
 
         if (dirFdCacheSize)
-            dirFdCache = std::make_shared<Sync<LRUCache<CanonPath, ref<AutoCloseFD>>>>(dirFdCacheSize);
+            dirFdCache = std::make_shared<Sync<LRUCache<OsCanonPath, ref<AutoCloseFD>>>>(dirFdCacheSize);
     }
 
     PosixDirectorySourceAccessor(PosixDirectorySourceAccessor &&) = delete;
@@ -350,28 +359,55 @@ public:
     }
 };
 
-std::function<void(AutoCloseFD, CanonPath)> PosixDirectorySourceAccessor::makeDirFdCallback()
+/**
+ * The path carried by a `SymlinkNotAllowed` from `file-system-at.hh`, as a
+ * `CanonPath` so it can be re-prefixed and fed to `showPath`.
+ */
+static CanonPath portablePathOf(const SymlinkNotAllowed & e)
+{
+    return std::visit(
+        overloaded{
+            [](const CanonPath & p) { return p; },
+            [](const OsCanonPath & p) { return p.toPortable(); },
+        },
+        e.path);
+}
+
+/**
+ * The last component of a non-root `CanonPath`. `CanonPath` already
+ * guarantees it is a plain filename, so asserting is fine.
+ */
+static OsFilename osBaseNameOf(const CanonPath & path)
+{
+    return OsFilename::fromPathAsserting(path.baseName().value());
+}
+
+std::function<void(AutoCloseFD, OsCanonPath)> PosixDirectorySourceAccessor::makeDirFdCallback()
 {
     if (!dirFdCache)
         return nullptr;
 
-    return [this](AutoCloseFD fd, CanonPath key) {
+    return [this](AutoCloseFD fd, OsCanonPath key) {
         assert(fd);
         insertIntoDirFdCache(std::move(key), make_ref<AutoCloseFD>(std::move(fd)));
     };
 }
 
-PosixDirectorySourceAccessor::OpenedParent PosixDirectorySourceAccessor::openParent(const CanonPath & path)
+Result<PosixDirectorySourceAccessor::OpenedParent, NativeError>
+PosixDirectorySourceAccessor::openParent(const CanonPath & path)
 {
     assert(!path.isRoot());
-    auto parent = path.parent().value();
-    if (parent.isRoot())
-        return {dirFd.get(), nullptr, std::move(parent)};
+    /* Everything below is in OS-native terms: these are keys for a cache of
+       real directory handles, not positions in the accessor's virtual
+       namespace. `path` is the last portable thing we see. */
+    OsCanonPath parent = path.parent().value();
+    if (parent.empty())
+        return outcome::success(OpenedParent{dirFd.get(), nullptr, std::move(parent)});
 
     maybeEvictFromGlobalCaches();
 
     std::shared_ptr<AutoCloseFD> intermediateParentFd;
-    CanonPath anchor = CanonPath::root;
+    OsCanonPath anchor;
 
     if (dirFdCache) {
         auto cache = dirFdCache->lock();
@@ -379,29 +415,30 @@ PosixDirectorySourceAccessor::OpenedParent PosixDirectorySourceAccessor::openPar
         while (true) {
             if (auto intermediateDirFdHit = cache->get(p)) {
                 if (p == parent)
-                    return {
-                        .fd = (*intermediateDirFdHit)->get(),
-                        .fdOwning = *intermediateDirFdHit,
-                        .parent = std::move(parent),
-                        .fromCache = true,
-                    };
+                    return outcome::success(
+                        OpenedParent{
+                            .fd = (*intermediateDirFdHit)->get(),
+                            .fdOwning = *intermediateDirFdHit,
+                            .parent = std::move(parent),
+                            .fromCache = true,
+                        });
                 intermediateParentFd = intermediateDirFdHit->get_ptr();
                 anchor = p;
                 break;
             }
-            if (p.isRoot())
+            if (p.empty())
                 break;
             p.pop();
         }
     }
 
     Descriptor startFd = intermediateParentFd ? intermediateParentFd->get() : dirFd.get();
-    CanonPath relPath = intermediateParentFd ? parent.removePrefix(anchor) : parent;
+    OsCanonPath relPath = intermediateParentFd ? parent.removePrefix(anchor) : parent;
 
-    std::function<void(AutoCloseFD, CanonPath)> cb;
+    std::function<void(AutoCloseFD, OsCanonPath)> cb;
     if (auto base = makeDirFdCallback()) {
         if (intermediateParentFd) {
-            cb = [base = std::move(base), prefix = anchor](AutoCloseFD fd, CanonPath relKey) {
+            cb = [base = std::move(base), prefix = anchor](AutoCloseFD fd, OsCanonPath relKey) {
                 base(std::move(fd), prefix / relKey);
             };
         } else {
@@ -410,40 +447,41 @@ PosixDirectorySourceAccessor::OpenedParent PosixDirectorySourceAccessor::openPar
     }
 
     try {
-        AutoCloseFD parentFdOwning = openFileEnsureBeneathNoSymlinks(
+        auto parentFdOwning = openFileEnsureBeneathNoSymlinks(
             startFd,
             relPath,
-#  ifdef O_PATH
             /* As to not require read permissions on the directory. */
-            O_PATH |
-#  else
-            /* Sadly this will require read permissison for path resolution,
-               but without O_PATH that's unavoidable. */
-            O_RDONLY |
-#  endif
-                O_DIRECTORY | O_CLOEXEC,
+            unix::traversableDirAccessMode | O_DIRECTORY | O_CLOEXEC,
             0,
             std::move(cb));
-        return {parentFdOwning.get(), make_ref<AutoCloseFD>(std::move(parentFdOwning)), std::move(parent)};
+        if (!parentFdOwning)
+            return outcome::failure(parentFdOwning.error());
+        auto fd = parentFdOwning.value().get();
+        return outcome::success(
+            OpenedParent{fd, make_ref<AutoCloseFD>(std::move(parentFdOwning).value()), std::move(parent)});
     } catch (SymlinkNotAllowed & e) {
         /* Need to fixup the error message to include the actual path relative to the (possibly) cached fd. */
-        throw SymlinkNotAllowed(anchor / e.path, "path '%s' (or its ancestor) is a symlink", showPath(anchor / e.path));
+        auto p = anchor.toPortable() / portablePathOf(e);
+        throw SymlinkNotAllowed(p, "path '%s' (or its ancestor) is a symlink", showPath(p));
     }
 }
 
 std::pair<Descriptor, std::shared_ptr<AutoCloseFD>>
 PosixDirectorySourceAccessor::openParentAndUpsert(const CanonPath & path, bool ignoreMissing)
 {
-    auto [parentFd, parentFdOwning, parent, fromCache] = openParent(path);
-    if (parentFd == INVALID_DESCRIPTOR) {
-        if (errno == ENOENT || errno == ENOTDIR) /* Intermediate component might not exist. */ {
+    auto openedOrError = openParent(path);
+    if (!openedOrError) {
+        auto ec = NativeSysError::toErrorCode(openedOrError.error());
+        if (ec == std::errc::no_such_file_or_directory || ec == std::errc::not_a_directory) {
+            /* Intermediate component might not exist. */
             if (ignoreMissing)
                 return {INVALID_DESCRIPTOR, {}};
             else
                 throw FileNotFound("path '%s' does not exist", showPath(path));
         }
-        throw SysError("opening directory '%1%'", showPath(*parent));
+        throw NativeSysError(openedOrError.error(), "opening directory '%1%'", showPath(path.parent().value()));
     }
+    auto [parentFd, parentFdOwning, parent, fromCache] = std::move(openedOrError).value();
 
     /* A cached fd needs no upsert: `LRUCache::get()` has already promoted it. */
     if (dirFdCache && parentFdOwning && !fromCache) {
@@ -466,8 +504,7 @@ std::optional<SourceAccessor::Stat> PosixDirectorySourceAccessor::maybeLstat(con
         if (parentFd == INVALID_DESCRIPTOR)
             return std::nullopt;
 
-        /* We know that CanonPath returns a NUL-terminated string_view, so the use of ->data() here is safe. */
-        if (::fstatat(parentFd, path.baseName()->data(), &st, AT_SYMLINK_NOFOLLOW) == -1) {
+        if (::fstatat(parentFd, osBaseNameOf(path).c_str(), &st, AT_SYMLINK_NOFOLLOW) == -1) {
             if (errno == ENOENT)
                 return std::nullopt;
             throw SysError("getting status of '%1%'", showPath(path));
@@ -488,16 +525,16 @@ void PosixDirectorySourceAccessor::readFile(const CanonPath & path, Sink & sink,
     AutoCloseFD fileFd;
 
     try {
-        fileFd = openFileEnsureBeneathNoSymlinks(parentFd, path.baseName().value(), O_RDONLY | O_CLOEXEC);
+        fileFd =
+            valueOr(openFileEnsureBeneathNoSymlinks(parentFd, osBaseNameOf(path), O_RDONLY | O_CLOEXEC), [&](auto err) {
+                if (NativeSysError::toErrorCode(err) == std::errc::no_such_file_or_directory)
+                    throw FileNotFound("path '%s' does not exist", showPath(path));
+                throw NativeSysError(err, "opening '%s'", showPath(path));
+            });
     } catch (SymlinkNotAllowed & e) {
         auto parent = path.parent().value();
-        throw SymlinkNotAllowed(parent / e.path, "path '%s' is a symlink", showPath(parent / e.path));
-    }
-
-    if (!fileFd) {
-        if (errno == ENOENT)
-            throw FileNotFound("path '%s' does not exist", showPath(path));
-        throw SysError("opening '%s'", showPath(path));
+        auto p = parent / portablePathOf(e);
+        throw SymlinkNotAllowed(p, "path '%s' is a symlink", showPath(p));
     }
 
     auto st = nix::fstat(fileFd.get());
@@ -522,17 +559,17 @@ AutoCloseFD PosixDirectorySourceAccessor::openSubdirectory(const CanonPath & pat
         auto [parentFd, parentFdOwning] = openParentAndUpsert(path, /*ignoreMissing=*/false);
 
         try {
-            dirFdOwning =
-                openFileEnsureBeneathNoSymlinks(parentFd, path.baseName().value(), O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+            dirFdOwning = valueOr(
+                openFileEnsureBeneathNoSymlinks(parentFd, osBaseNameOf(path), O_DIRECTORY | O_RDONLY | O_CLOEXEC),
+                [&](auto err) {
+                    if (NativeSysError::toErrorCode(err) == std::errc::not_a_directory)
+                        throw NotADirectory("'%s' is not a directory", showPath(path));
+                    throw NativeSysError(err, "opening directory '%s'", showPath(path));
+                });
         } catch (SymlinkNotAllowed & e) {
             auto parent = path.parent().value();
-            throw SymlinkNotAllowed(parent / e.path, "path '%s' is a symlink", showPath(parent / e.path));
-        }
-
-        if (!dirFdOwning) {
-            if (errno == ENOTDIR)
-                throw NotADirectory("'%s' is not a directory", showPath(path));
-            throw SysError("opening directory '%s'", showPath(path));
+            auto p = parent / portablePathOf(e);
+            throw SymlinkNotAllowed(p, "path '%s' is a symlink", showPath(p));
         }
     }
 
@@ -591,7 +628,8 @@ try {
 
     return entries;
 } catch (SymlinkNotAllowed & e) {
-    throw SymlinkNotAllowed(e.path, "path '%s' is a symlink", showPath(e.path));
+    auto p = portablePathOf(e);
+    throw SymlinkNotAllowed(p, "path '%s' is a symlink", showPath(p));
 }
 
 void PosixDirectorySourceAccessor::readDirectory(
@@ -613,14 +651,15 @@ try {
     auto [parentFd, parentFdOwning] = openParentAndUpsert(path, /*ignoreMissing=*/false);
 
     try {
-        return readLinkAt(parentFd, CanonPath(path.baseName().value()));
+        return readLinkAt(parentFd, osBaseNameOf(path));
     } catch (SysError & e) {
         if (e.errNo == EINVAL)
             throw NotASymlink("file '%s' is not a symlink", showPath(path));
         throw;
     }
 } catch (SymlinkNotAllowed & e) {
-    throw SymlinkNotAllowed(e.path, "path '%s' is a symlink", showPath(e.path));
+    auto p = portablePathOf(e);
+    throw SymlinkNotAllowed(p, "path '%s' is a symlink", showPath(p));
 }
 
 #else
@@ -818,11 +857,14 @@ std::optional<std::filesystem::path> WindowsSourceAccessor::getPhysicalPath(cons
 
 void WindowsSourceAccessor::assertNoSymlinks(CanonPath path)
 {
-    while (!path.isRoot()) {
-        auto st = cachedLstat(path);
+    /* On Windows, iterate from root outward so we detect symlinks before
+       trying to access paths beyond them (which would fail with INVALID_NAME). */
+    CanonPath current = CanonPath::root;
+    for (auto & component : path) {
+        current = current / component;
+        auto st = cachedLstat(current);
         if (st && S_ISLNK(st->st_mode))
-            throw SymlinkNotAllowed(path, "path '%s' is a symlink", showPath(path));
-        path.pop();
+            throw SymlinkNotAllowed(current, "path '%s' is a symlink", showPath(current));
     }
 }
 
@@ -840,11 +882,23 @@ ref<SourceAccessor> makeFSSourceAccessor(std::filesystem::path root, bool trackL
 {
 #ifndef _WIN32
     assert(root.is_absolute());
-    AutoCloseFD fd = openFileReadonly(root, finalSymlink);
+    auto fd = openFileReadonly(root, finalSymlink);
+
+    if (unix::canTraverseWithoutRead && !fd && fd.error() == EACCES) {
+        /* `root` may be a directory we can traverse but not list (e.g.
+           mode 0111). The directory accessor only uses its descriptor as
+           the base for `*at` calls and `fstat`, which a traversable
+           descriptor suffices for, so don't require read permission.
+           Listing `root` itself reopens it `O_RDONLY`, and so still fails
+           as it should. */
+        /* Not a directory after all: keep the original error. */
+        if (auto traversable = openDirectoryTraversable(root, finalSymlink))
+            fd = std::move(traversable);
+    }
 
     if (!fd) {
-        if (finalSymlink == FinalSymlink::Follow || errno != NIX_ERR_OPEN_SYMLINK)
-            throw NativeSysError("opening file %1%", PathFmt(root));
+        if (finalSymlink == FinalSymlink::Follow || fd.error() != NIX_ERR_OPEN_SYMLINK)
+            throw NativeSysError(fd.error(), "opening file %1%", PathFmt(root));
 
         /* A helper class that holds the symlink destination in memory. */
         class SymlinkSourceAccessor : public MemorySourceAccessor
@@ -893,14 +947,14 @@ ref<SourceAccessor> makeFSSourceAccessor(std::filesystem::path root, bool trackL
            itself, but it's not portable. Note that file must have a parent directory
            (it's required to be absolute and root directories can't fail with ELOOP). */
 
-        auto parentFd = openDirectory(root.parent_path(), FinalSymlink::Follow);
+        auto parentFd = valueOr(
+            openDirectory(root.parent_path(), FinalSymlink::Follow),
+            NIX_THROW_NATIVE_SYS_ERROR_HANDLER("opening %1%", PathFmt(root)));
         std::time_t mtime = 0;
-        if (!parentFd)
-            throw SysError("opening %1%", PathFmt(root));
 
-        auto relPath = CanonPath::fromFilename(root.filename().native());
+        auto relPath = OsFilename::fromPathAsserting(root.filename());
         if (trackLastModified) {
-            auto st = fstatat(parentFd.get(), root.filename());
+            auto st = fstatat(parentFd.get(), relPath);
             mtime = st.st_mtime;
         }
 
@@ -908,13 +962,16 @@ ref<SourceAccessor> makeFSSourceAccessor(std::filesystem::path root, bool trackL
         return make_ref<SymlinkSourceAccessor>(std::move(linkTarget), std::move(root), trackLastModified, mtime);
     }
 
-    auto st = nix::fstat(fd.get());
+    auto st = nix::fstat(fd.value().get());
     if (S_ISREG(st.st_mode))
-        return make_ref<PosixFileSourceAccessor>(std::move(fd), std::move(root), trackLastModified, st);
+        return make_ref<PosixFileSourceAccessor>(std::move(fd).value(), std::move(root), trackLastModified, st);
 
     else if (S_ISDIR(st.st_mode)) {
         auto res = make_ref<PosixDirectorySourceAccessor>(
-            std::move(fd), std::move(root), trackLastModified, PosixDirectorySourceAccessor::getGlobalFdLimit() / 8);
+            std::move(fd).value(),
+            std::move(root),
+            trackLastModified,
+            PosixDirectorySourceAccessor::getGlobalFdLimit() / 8);
         PosixDirectorySourceAccessor::registerAccessor(res);
         return res;
     }

@@ -42,15 +42,14 @@ CanonPath getCurrentCgroup();
 /**
  * Get the cgroup that should be used as the parent when creating new
  * sub-cgroups. The first time this is called, the current cgroup will be
- * returned (unless it was set by `setRootCgroup()`), and then all
- * subsequent calls will return the original cgroup.
+ * returned, and then all subsequent calls will return the original cgroup.
  */
 CanonPath getRootCgroup();
 
 /**
- * Set the cgroup returned by `getRootCgroup()`. This is used by a
- * process that was started by the daemon, and that is therefore
- * already in a sub-cgroup of the daemon's root cgroup.
+ * Make `getRootCgroup()` return `cgroup`. A process that does not start
+ * in the root cgroup, such as a daemon worker, calls this before
+ * anything calls `getRootCgroup()`. It is not synchronised.
  */
 void setRootCgroup(CanonPath cgroup);
 

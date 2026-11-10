@@ -3,7 +3,7 @@
 #include "nix/util/util.hh"
 #include "nix/util/file-system.hh"
 #include "nix/util/finally.hh"
-#include "nix/util/sync.hh"
+#include "nix/util/system-error.hh"
 
 #include <boost/unordered/unordered_flat_set.hpp>
 #include <chrono>
@@ -191,19 +191,14 @@ CanonPath getCurrentCgroup()
     return CanonPath{ourCgroup};
 }
 
-static Sync<std::optional<CanonPath>> rootCgroup_;
+static std::optional<CanonPath> rootCgroupOverride;
 
 CanonPath getRootCgroup()
 {
-    auto rootCgroup(rootCgroup_.lock());
-    if (!*rootCgroup)
-        *rootCgroup = getCurrentCgroup();
-    return **rootCgroup;
-}
-
-void setRootCgroup(CanonPath cgroup)
-{
-    *rootCgroup_.lock() = std::move(cgroup);
+    if (rootCgroupOverride)
+        return *rootCgroupOverride;
+    static auto rootCgroup = getCurrentCgroup();
+    return rootCgroup;
 }
 
 std::set<pid_t> getPidsInCgroup(const std::filesystem::path & cgroup)
@@ -223,6 +218,11 @@ std::set<pid_t> getPidsInCgroup(const std::filesystem::path & cgroup)
     }
 
     return result;
+}
+
+void setRootCgroup(CanonPath cgroup)
+{
+    rootCgroupOverride = std::move(cgroup);
 }
 
 } // namespace nix::linux
