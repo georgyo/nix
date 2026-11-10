@@ -1584,8 +1584,7 @@ static void rethrowWithAttrTrace(
        exception is being handled. */
     std::optional<std::string> successPath;
     if (attrPos && !isDerivationInternalPos(state, attrPos))
-        successPath =
-            showAttrSelectionPath(state, env, std::span<const AttrName>(expr.attrPathStart, unresolvedOrEnd));
+        successPath = showAttrSelectionPath(state, env, std::span<const AttrName>(expr.attrPathStart, unresolvedOrEnd));
     auto attrPath = showAttrSelectionPath(state, env, expr.getAttrPath());
     try {
         std::rethrow_exception(error);
