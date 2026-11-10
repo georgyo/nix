@@ -33,7 +33,7 @@ Check that the working tree is clean. Then `git fetch origin && git fetch upstre
 
 `git merge --no-ff --no-edit origin/main`. Merge Determinate first: it is usually the smaller merge, and its conflicts are mostly with upstream changes from the previous sync.
 
-Resolve every conflict by understanding **both** sides, not by picking one:
+Resolve every conflict by understanding **both** sides, not by picking one. Run `git checkout --conflict=zdiff3 $(git diff --name-only --diff-filter=U)` first: the markers then also show the merge base, which makes it obvious which side changed what.
 
 * Read the incoming commit (`git log --oneline HEAD..origin/main -- <file>`, then `git show <rev>`) to see what it is for. Determinate commit messages are detailed and usually say why.
 * Keep upstream's API (it is the newer one in this tree) and port the Determinate feature onto it. Typical cases:
@@ -54,6 +54,7 @@ Search for leftover markers before committing: `git diff --check` and `git grep 
 * CI and release infrastructure follows Determinate: for `.github/`, `flake.lock` (Determinate pins its inputs via FlakeHub) and `packaging/hydra.nix` (Determinate dropped upstream's installer jobs), take the `HEAD` side (`git checkout --ours <file>`, or drop upstream's hunks). Do check that upstream renames still line up, e.g. upstream moved `packaging/installer` to `packaging/scripted-installer`.
 * When upstream has merged its own version of a fix that Determinate already has, the conflict can be in a different place than the code: e.g. Determinate moved the body of `LocalStore::addToStore()` into `doAddToStore()`, so upstream's fix in `addToStore()` conflicts with the call to `doAddToStore()`. Keep Determinate's structure, and make sure the fix is present in it (port it in step 1 if Determinate's version differs, so this step is trivial).
 * Upstream may rewrite code that Determinate extended (e.g. `HookInstance` moved from `startProcess()` with a lambda to `spawnProgram()` with `SpawnOptions`). Take upstream's version and re-add Determinate's additions with the new API (there: `TRACEPARENT` via `SpawnOptions::environment`).
+* Upstream may also land its own version of a fork-only fix from an earlier sync (e.g. upstream's 483f8c960 replaced this fork's `_NIX_DAEMON_ROOT_CGROUP` fix for daemon workers). Take upstream's version and drop ours, so the fork stays close to upstream.
 
 Upstream API changes that have needed porting in Determinate-only code before (use these as a guide to the kind of change to expect):
 
@@ -63,6 +64,10 @@ Upstream API changes that have needed porting in Determinate-only code before (u
 * `parseFlakeRef*` and `FlakeRef::fromAttrs` no longer take `fetchSettings`.
 * `InstallableValue::toValue(state, AutoCall)`; `getAutoArgs()` returns `const Bindings *`.
 * `Derivation::inputs` is a `std::set<SingleDerivedPath>` (no `inputDrvs` / `inputSrcs`).
+* Tarball unpacking goes through `TarSink` / `merkle::TarAdapter` (`createRegularFile(path, isExecutable, fun<void(Sink &)>)`, `flush()` returns a `merkle::TreeEntry`); `GitFileSystemObjectSink` and `getTarballWriterPool()` are gone. Determinate's SQLite tarball cache (`src/libfetchers/tarball-cache.cc`) implements `merkle::TarAdapter` directly, via `TarballCache::getTarSink()`.
+* `nix::Result` (Boost.Outcome) exists, so in code that does `using namespace wasmtime;` inside `namespace nix`, write `wasmtime::Result`.
+* `isTTY()` without arguments is gone: use `shouldANSI()` for colours, or `isOutputARealTerminal(StandardOutputStream::Stdout)` for e.g. the terminal width. Styled lines on stdout go through `logger->coutStyled()`, which drops the ANSI codes when stdout isn't a terminal.
+* Upstream builds with `-Werror=switch-enum`: a `switch` over `ResultType` must list Determinate's extra values (`resBuildResult`, `resHashMismatch`, `resHttpStatus`) even if it has a `default`.
 
 ## Step 3: Fix what merged cleanly but broke
 
