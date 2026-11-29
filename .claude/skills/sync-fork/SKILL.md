@@ -67,7 +67,14 @@ Upstream API changes that have needed porting in Determinate-only code before (u
 * Tarball unpacking goes through `TarSink` / `merkle::TarAdapter` (`createRegularFile(path, isExecutable, fun<void(Sink &)>)`, `flush()` returns a `merkle::TreeEntry`); `GitFileSystemObjectSink` and `getTarballWriterPool()` are gone. Determinate's SQLite tarball cache (`src/libfetchers/tarball-cache.cc`) implements `merkle::TarAdapter` directly, via `TarballCache::getTarSink()`.
 * `nix::Result` (Boost.Outcome) exists, so in code that does `using namespace wasmtime;` inside `namespace nix`, write `wasmtime::Result`.
 * `isTTY()` without arguments is gone: use `shouldANSI()` for colours, or `isOutputARealTerminal(StandardOutputStream::Stdout)` for e.g. the terminal width. Styled lines on stdout go through `logger->coutStyled()`, which drops the ANSI codes when stdout isn't a terminal.
-* Upstream builds with `-Werror=switch-enum`: a `switch` over `ResultType` must list Determinate's extra values (`resBuildResult`, `resHashMismatch`, `resHttpStatus`) even if it has a `default`.
+* Upstream builds with `-Werror=switch-enum`: a `switch` over `ResultType` must list Determinate's extra values (`resBuildResult`, `resHashMismatch`, `resHttpStatus`, `resGCProgress`) even if it has a `default`.
+* `FileSystemObjectSink` is hierarchical: `createDirectory(fun<void(OnDirectory &)>)` with `OnDirectory::createChild(FilenameView, fun<void(FileSystemObjectSink &)>)`, `createRegularFile(bool isExecutable, fun<void(OnRegularFile &)>)`, `createSymlink(target)`; no paths. `RestoreSink` is `RestoreSink{parentDirFd, OsFilename, fsync, hooks}` or `RestoreSink::forPath(path, fsync, hooks)`; `restorePath(path, source, ...)` became `parseDump(sink, source)`.
+* `getFSSourceAccessor()` is gone: use `makeFSSourceAccessor(path)` for just what is read, or `selfContainedHostFileOrError(path)` for a user-given file. `makeEmptySourceAccessor()` is `makeEmptyDirectorySourceAccessor()`. `DirEntries` is keyed by `Filename` (`Filename::fromStringAsserting()`, `"x"_filename`).
+* `StorePath::baseName` is a `Filename`; `isDerivation(fileName)` is `isDerivationFileName()`. `StructuredAttrs` and `derivationOptionsFromStructuredAttrs()` moved to `nix::derivation` (`nix/store/derivation/{structured-attrs,options}.hh`).
+* Upstream trims transitive includes (`<iostream>`, `<filesystem>`, `logging.hh`, `configuration.hh`): Determinate-only files then miss `std::cerr`, `std::filesystem`, `experimentalFeatureSettings` etc. Add the include (or use `writeToStderr()`).
+* Every C API function is `NIXC_NOEXCEPT` in both its declaration and definition; Determinate-only ones (e.g. `nix_store_build_paths`) need it added in `nix_api_store.h` too.
+* Determinate replaced upstream's symbol table with one in a contiguous arena (`SymbolValue`, `ContiguousArena` in `symbol-table.hh`), and `value.hh` has Determinate's own `InternalType` layout (pending/awaited thunks for parallel eval). Keep Determinate's versions of both files and port upstream's other changes to them by hand; upstream changes to the symbol representation itself (e.g. its `tSymbol` value type) don't apply.
+* The POSIX source accessors must keep honouring `setPathDisplay()` (the fetchers use it for store paths of fetched inputs, see `flakes/source-paths.sh`); upstream doesn't rely on it.
 
 ## Step 3: Fix what merged cleanly but broke
 
@@ -86,7 +93,13 @@ If linking fails with a missing `/nix/store/...` library, or meson can't find a 
 * new `configdata*.set*('X', ...)`: add `X` to `configHeaders` (using the meson default), or the build fails with "'X' was not declared";
 * sources that meson only builds conditionally (benchmarks, fuzz harnesses, platform subdirectories like `darwin/` or `windows/`) that were added or moved: add or update them in `excludeSources`, or nix-make compiles them anyway (e.g. "benchmark/benchmark.h: No such file or directory" after upstream moved `derivation-parser-bench.cc` to `derivation/parser-bench.cc`, or "multiple definition of `LLVMFuzzerTestOneInput'" from the `fuzz/` harnesses).
 
+* generated sources: upstream's parser lives in `src/libexpr/parser/`, with `lexer.cc` an re2c *input* (excluded, and generated as `parser/lexer-tab.cc` in `src/libexpr/make.nix`).
+
+External includes are mapped to packages in `packaging/nix-make/deps.nix`: a new one fails with "fatal error: zlib.h: No such file or directory"; add an entry (prefix, package, pkg-config name).
+
 Likewise, `tests/functional/run-tests.py` mirrors per-suite `BASH_ENV` settings by hand in `SUITE_BASH_ENV`.
+
+The local meson build and nix-make don't use unity builds, but the flake's packages (`nix build .#nix-eval-jobs`, `nix flake check`) do (`-Dunity=on`). Errors that only show up there come from one file's declarations leaking into another, e.g. a stale forward declaration in the wrong namespace, or GCC's "satisfaction value of atomic constraint ... changed from 'false' to 'true'" when an inline function does overload resolution on a type that is only forward-declared (`nlohmann::json` via `json_fwd.hpp`); move such definitions out of line.
 
 ## Step 4: Build and run all tests
 
@@ -96,15 +109,15 @@ Use the commands from AGENTS.md, with `--extra-experimental-features wasm-builti
 build/src/nix/nix build -L --extra-experimental-features wasm-builtin ./packaging/nix-make#release.nix-all-tests
 ```
 
-Pass `--keep-going` to see all failures at once. Expected output of upstream's `lang` tests can include trace lines from upstream evaluator features that Determinate's evaluator doesn't have (e.g. "… entering the infinite recursion", which relies on upstream's `handleEvalExceptionForThunk()`). If a new test fails only on such a line, and the test still checks what it was written for, drop the line from its `.err.exp`, as was done for the existing tests. If an earlier attempt failed to evaluate, pass `--no-eval-cache` ("cached failed attribute ... unexpectedly succeeded"). To iterate on single failing tests, use the `test-runner` from AGENTS.md. Known environment-only failure: the `ps` functional test fails when builds are offloaded to eu.nixbuild.net (no `/proc/<pid>/task/<pid>/children`); it passes locally.
+Pass `--keep-going` to see all failures at once. Expected output of upstream's `lang` tests can include trace lines from upstream evaluator features that Determinate's evaluator doesn't have (e.g. "… entering the infinite recursion", which relies on upstream's `handleEvalExceptionForThunk()`). If a new test fails only on such a line, and the test still checks what it was written for, drop the line from its `.err.exp`, as was done for the existing tests. If an earlier attempt failed to evaluate, pass `--no-eval-cache` ("cached failed attribute ... unexpectedly succeeded"). To iterate on single failing tests, use the `test-runner` from AGENTS.md. Known environment-only failures when builds are offloaded to eu.nixbuild.net: the `ps` functional test (no `/proc/<pid>/task/<pid>/children`; it passes locally, e.g. `nix build --builders '' '<functional-tests drv>^*'`), and `readString.veryLargeString` in `nix-util-tests-run` if nixbuild.net gives the build less than ~1.5 GB of memory ("error: ran out of memory"; rebuilding the derivation usually gets more).
 
 ## Step 5: `nix flake check`, nix-eval-jobs and nix-fast-build
 
-Run `nix flake check -L` (with the freshly built nix). It runs Determinate's flake checks, e.g. the functional tests with lazy trees enabled. A test that inspects `nix flake metadata --json | jq .path` fails with lazy trees (`path` is null); guard it with `if [[ $(nix config show lazy-trees) = false ]]`, as other tests do.
+Run `nix flake check -L --keep-going` (with the freshly built nix). It runs Determinate's flake checks, e.g. the functional tests with lazy trees enabled, the pre-commit hooks, and upstream's `lychee` link check of the manual (which flags upstream redirects to doc pages that Determinate removed, like `installation/shell-installer.html`: drop them from `doc/manual/book.toml.in` and `doc/manual/source/_redirects`). A test that inspects `nix flake metadata --json | jq .path` fails with lazy trees (`path` is null); guard it with `if [[ $(nix config show lazy-trees) = false ]]`, as other tests do.
 
 Build `nix build -L .#nix-eval-jobs`. It is the Determinate nix-eval-jobs fork pinned in `packaging/nix-eval-jobs.nix`, patched by `packaging/patches/nix-eval-jobs-nix-master-api.patch` to build against the upstream-master API in this tree. If it breaks:
 
-* Clone the pinned rev into the scratchpad, apply the patch, fix the code, and regenerate the patch with `git diff`.
+* Copy the pinned source (`nix build --print-out-paths .#nix-eval-jobs.src`) into the scratchpad, `git init` it, commit, apply the patch and commit again; fix the code and regenerate the patch with `git diff HEAD~1`.
 * If the fork has a newer release, consider bumping the pin (update `rev`, `version` and `hash`); drop parts of the patch that are no longer needed, or the whole patch once the fork builds unpatched.
 * Run its functional tests (33 as of 3.23.1) from a checkout of the pinned rev, in its `tests-functional/` directory, with the built nix first on `PATH`:
 
