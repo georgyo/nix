@@ -20,12 +20,14 @@
 #include <boost/unordered/unordered_flat_map.hpp>
 #include <boost/unordered/unordered_flat_set.hpp>
 #include <boost/regex.hpp>
+#include <array>
 #include <queue>
 #include <random>
 #include <thread>
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <utility>
 #include <variant>
 #if HAVE_STATVFS
 #  include <sys/statvfs.h>
@@ -451,6 +453,17 @@ void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
             options.pathsToDelete))
         return;
 
+    /* The progress of the garbage collector is reported as
+       `resGCProgress` results on this activity. */
+    Activity act(
+        *logger,
+        lvlDebug,
+        "CollectGarbage",
+        std::to_array<std::pair<std::string_view, Logger::Field>>({
+            {"nix.gc.dry_run", (uint64_t) !shouldDelete},
+        }));
+    PushActivity pact(act.id);
+
     struct Shared
     {
         // The temp roots only store the hash part to make it easier to
@@ -474,6 +487,18 @@ void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
        downgrade our exclusive lock. */
     auto fdGCLock = openGCLock();
     FdLock gcLock(fdGCLock.get(), ltWrite, true, "waiting for the big garbage collector lock");
+
+    /* Forget what we know about the validity of paths. In a
+       long-running process (e.g. one that does an auto-GC), the path
+       info cache may say that a path is invalid while another
+       process has registered it since. We would then ignore the roots
+       of that path and its referrers, and delete it. Paths that
+       become valid from here on are not a problem, since they're
+       registered as temporary roots first. (Entries for valid paths
+       cannot be stale in a harmful way: at worst they keep some
+       garbage alive. But there is no reason to trust them
+       either.) */
+    clearPathInfoCache();
 
     /* Synchronisation point to test ENOENT handling in
        addTempRoot(), see tests/gc-non-blocking.sh. */
@@ -607,15 +632,16 @@ void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
 
 #endif
 
-    /* Find the roots.  Since we've grabbed the GC lock, the set of
-       permanent roots cannot increase now. */
-    printInfo("finding garbage collector roots...");
-    if (!options.ignoreLiveness)
-        findRootsNoTemp(roots, options.censor);
-
-    /* Read the temporary roots created before we acquired the global
-       GC root. Any new roots will be sent to our socket. */
     {
+        Activity stageAct(*logger, lvlInfo, "FindGCRoots", {}, "finding garbage collector roots");
+
+        /* Find the roots.  Since we've grabbed the GC lock, the set of
+           permanent roots cannot increase now. */
+        if (!options.ignoreLiveness)
+            findRootsNoTemp(roots, options.censor);
+
+        /* Read the temporary roots created before we acquired the
+           global GC root. Any new roots will be sent to our socket. */
         Roots tempRoots;
         findTempRoots(tempRoots, options.censor, true);
         for (auto & root : tempRoots)
@@ -625,6 +651,11 @@ void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
     /* Synchronisation point for testing, see tests/functional/gc-non-blocking.sh. */
     if (auto p = getEnv("_NIX_TEST_GC_SYNC_2"))
         readFile(*p);
+
+    /* Synchronisation point for testing, see
+       tests/functional/gc-mark-alive-unlocked.sh. Only the first
+       `markAlive()` call waits. */
+    auto markAliveSync = getEnv("_NIX_TEST_GC_SYNC_3");
 
     /* Helper function that deletes a path from the store and throws
        GCLimitReached if we've deleted enough garbage. */
@@ -676,6 +707,23 @@ void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
         }
     };
 
+    /* Helper function that reports the number of paths found to be
+       alive, the number of paths deleted (or found to be dead in a
+       dry run), and the number of bytes freed so far, if any of them
+       have changed since the last report. */
+    std::array<uint64_t, 3> lastProgress{0, 0, 0};
+    auto reportProgress = [&]() {
+        std::array<uint64_t, 3> progress{
+            (uint64_t) alive.size(),
+            (uint64_t) (shouldDelete ? results.paths.size() : dead.size()),
+            results.bytesFreed,
+        };
+        if (progress != lastProgress) {
+            act.result(resGCProgress, progress[0], progress[1], progress[2]);
+            lastProgress = progress;
+        }
+    };
+
     boost::unordered_flat_map<StorePath, StorePathSet, std::hash<StorePath>> referrersCache;
 
     /* Helper function that visits all paths reachable from `start`
@@ -686,21 +734,31 @@ void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
         StorePathSet visited;
         std::queue<StorePath> todo;
 
-        /* Wake up any GC client waiting for deletion of the paths in
-           'visited' to finish. */
-        Finally releasePending([&]() {
-            auto shared(_shared.lock());
-            shared->pending.reset();
-            wakeup.notify_all();
-        });
-
         auto enqueue = [&](const StorePath & path) {
             if (visited.insert(path).second)
                 todo.push(path);
         };
 
+        /* Mark `p` and its closure as alive. To avoid traversing
+           shared dependencies once for every root, this doesn't
+           descend into paths that are already alive. So don't add a
+           path to `alive` before its closure has been marked.
+
+           `alive` can still contain paths whose closure isn't
+           marked: a root that isn't valid has no edges to follow, and
+           if it becomes valid while we're running, we may not notice
+           because lookups of invalid paths are cached. For the same
+           reason, the traversal below can throw `InvalidPath` if the
+           closure refers to a path that became valid in the
+           meantime. This doesn't cause paths that are still
+           referenced to be deleted: a path is only deleted if the
+           referrers walk doesn't reach a live path, and
+           `invalidatePathChecked()` refuses to invalidate a path that
+           has valid referrers. */
         auto markAlive = [&](const StorePath & p) {
             alive.insert(p);
+            if (auto sync = std::exchange(markAliveSync, std::nullopt))
+                readFile(*sync);
             try {
                 StorePathSet closure;
                 bool includeOutputs = false;
@@ -714,9 +772,10 @@ void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
                         [](const GCOptions::SpecificPaths &) {},
                     },
                     options.pathsToDelete);
-                computeFSClosure(
-                    p,
+                computePartialFSClosure(
+                    {p},
                     closure,
+                    [&](const StorePath & q) { return alive.contains(q); },
                     /* flipDirection */ false,
                     includeOutputs,
                     includeDerivers);
@@ -766,22 +825,30 @@ void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
                         printStorePath(start),
                         *i->second.begin());
                 debug("cannot delete '%s' because it's a root", printStorePath(*path));
+                markAlive(*path);
                 alive.insert(start);
-                return markAlive(*path);
+                return;
             }
 
             static bool inTest = getEnv("_NIX_IN_TEST").has_value();
             if (!(inTest && options.ignoreLiveness)) {
-                auto hashPart = path->hashPart();
-                auto shared(_shared.lock());
-                if (auto i = shared->tempRoots.find(std::string(hashPart)); i != shared->tempRoots.end()) {
-                    if (options.action == GCOptions::gcDeleteSpecific)
+                bool isTempRoot;
+                {
+                    auto shared(_shared.lock());
+                    auto i = shared->tempRoots.find(std::string(path->hashPart()));
+                    isTempRoot = i != shared->tempRoots.end();
+                    if (isTempRoot && options.action == GCOptions::gcDeleteSpecific)
                         throw Error(
                             "Cannot delete path '%s' because it's in use by '%s'.", printStorePath(start), i->second);
-                    alive.insert(start);
-                    return markAlive(*path);
                 }
-                shared->pending = hashPart;
+                /* Don't hold the lock while computing the closure:
+                   that would block every client registering a
+                   temporary root. */
+                if (isTempRoot) {
+                    markAlive(*path);
+                    alive.insert(start);
+                    return;
+                }
             }
 
             if (isValidPath(*path)) {
@@ -821,6 +888,14 @@ void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
                     options.pathsToDelete);
             }
         }
+
+        /* Synchronisation points between the BFS and the deletion of
+           the paths it found, see tests/functional/gc-new-root-during-deletion.sh. */
+        if (auto p = getEnv("_NIX_TEST_GC_SYNC_4"))
+            readFile(*p);
+        if (auto p = getEnv("_NIX_TEST_GC_SYNC_5"))
+            readFile(*p);
+
         for (auto & path : topoSortPaths(visited)) {
             /* Skip paths that became alive after the BFS because
                they're in the closure of a path that became a
@@ -834,23 +909,29 @@ void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
                    to synchronise with addTempRoot. Between the BFS
                    and this deletion loop, new temproots may have been
                    added via the GC socket by a concurrent process
-                   (e.g. an evaluator calling addTempRoot). The BFS
-                   only checks tempRoots when it first visits a path,
-                   but the "pending" mechanism only blocks the socket
-                   handler for the single path currently being visited,
-                   not for paths already queued for deletion. */
+                   (e.g. an evaluator calling addTempRoot), since the
+                   BFS only checks tempRoots when it first visits a
+                   path. Setting `pending` makes the socket handler
+                   wait until we've deleted this path. */
+                bool isTempRoot;
                 {
                     auto hashPart = std::string(path.hashPart());
                     auto shared(_shared.lock());
-                    if (shared->tempRoots.contains(hashPart)) {
-                        debug(
-                            "not deleting '%s' because it became a temporary root after initial scan",
-                            printStorePath(path));
-                        dead.erase(path);
-                        markAlive(path);
-                        continue;
-                    }
-                    shared->pending = hashPart;
+                    isTempRoot = shared->tempRoots.contains(hashPart);
+                    if (!isTempRoot)
+                        shared->pending = hashPart;
+                }
+                /* Don't hold the lock while marking. A dependency of
+                   this path that becomes a temporary root in the
+                   meantime is fine, since we check it again when we
+                   get to it. */
+                if (isTempRoot) {
+                    debug(
+                        "not deleting '%s' because it became a temporary root after initial scan",
+                        printStorePath(path));
+                    dead.erase(path);
+                    markAlive(path);
+                    continue;
                 }
                 Finally resetPending([&]() {
                     auto shared(_shared.lock());
@@ -871,6 +952,7 @@ void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
                     markAlive(path);
                 }
             }
+            reportProgress();
         }
     };
 
@@ -879,20 +961,24 @@ void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
         std::visit(
             overloaded{
                 [&](const GCOptions::SpecificPaths & pathsToDelete) {
+                    std::string_view stage;
                     switch (options.action) {
                     case GCOptions::gcDeleteDead:
-                        printInfo("deleting garbage within specified paths...");
+                        stage = "deleting garbage within specified paths";
                         break;
                     case GCOptions::gcDeleteSpecific:
-                        printInfo("deleting specified paths...");
+                        stage = "deleting specified paths";
                         break;
                     case GCOptions::gcReturnDead:
                     case GCOptions::gcReturnLive:
-                        printInfo("determining live/dead paths...");
+                        stage = "determining live/dead paths";
                     }
+
+                    Activity stageAct(*logger, lvlInfo, shouldDelete ? "DeleteGarbage" : "FindGarbage", {}, stage);
 
                     for (auto & i : pathsToDelete.paths) {
                         maybeDeleteReferrersClosure(i);
+                        reportProgress();
                         /* The path may not have been deleted if it
                            became alive during deletion, e.g. because it
                            became a temporary root. */
@@ -907,16 +993,19 @@ void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
                     if (options.maxFreed == 0)
                         return;
 
+                    std::string_view stage;
                     switch (options.action) {
                     case GCOptions::gcDeleteDead:
-                        printInfo("deleting garbage...");
+                        stage = "deleting garbage";
                         break;
                     case GCOptions::gcDeleteSpecific:
                         throw Error("Cannot delete the entire store");
                     case GCOptions::gcReturnDead:
                     case GCOptions::gcReturnLive:
-                        printInfo("determining live/dead paths...");
+                        stage = "determining live/dead paths";
                     }
+
+                    Activity stageAct(*logger, lvlInfo, shouldDelete ? "DeleteGarbage" : "FindGarbage", {}, stage);
 
                     AutoCloseDir dir(opendir(config->realStoreDir.get().string().c_str()));
                     if (!dir)
@@ -937,12 +1026,18 @@ void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
                             maybeDeleteReferrersClosure(*storePath);
                         else if (shouldDelete)
                             deleteFromStore(name, false);
+
+                        reportProgress();
                     }
                 },
             },
             options.pathsToDelete);
     } catch (GCLimitReached & e) {
     }
+
+    /* Report the final counts, since the deletion that reached the
+       limit didn't get reported. */
+    reportProgress();
 
     if (options.action == GCOptions::gcReturnLive) {
         for (auto & i : alive)
@@ -962,7 +1057,7 @@ void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
        might see a link count of 1 just before optimisePath() increases
        the link count. */
     if (options.action == GCOptions::gcDeleteDead || options.action == GCOptions::gcDeleteSpecific) {
-        printInfo("deleting unused links...");
+        Activity stageAct(*logger, lvlInfo, "DeleteUnusedLinks", {}, "deleting unused links");
 
         AutoCloseDir dir(opendir(linksDir.string().c_str()));
         if (!dir)
@@ -1080,7 +1175,8 @@ void LocalStore::autoGC(bool sync)
                 GCOptions options;
                 options.maxFreed = gcSettings.maxFree - avail;
 
-                printInfo("running auto-GC to free %d bytes", options.maxFreed);
+                Activity act(*logger, lvlInfo, "AutoGC", {}, fmt("running auto-GC to free %d bytes", options.maxFreed));
+                PushActivity pact(act.id);
 
                 GCResults results;
 

@@ -271,6 +271,21 @@ EvalMemory::EvalMemory()
 
 [[gnu::tls_model("initial-exec")]] thread_local EvalState::EvalContext EvalState::evalContext;
 
+EvalState::Extension::~Extension() {}
+
+static Sync<std::vector<EvalState::ExtensionFactory>> & extensionFactories()
+{
+    static Sync<std::vector<EvalState::ExtensionFactory>> factories;
+    return factories;
+}
+
+size_t EvalState::registerExtension(ExtensionFactory factory)
+{
+    auto factories(extensionFactories().lock());
+    factories->push_back(factory);
+    return factories->size() - 1;
+}
+
 EvalState::EvalState(
     const LookupPath & lookupPathFromArguments,
     ref<Store> store,
@@ -354,7 +369,6 @@ EvalState::EvalState(
     , fileEvalCache(make_ref<decltype(fileEvalCache)::element_type>())
     , positionToDocComment(make_ref<decltype(positionToDocComment)::element_type>())
     , lookupPathResolved(make_ref<decltype(lookupPathResolved)::element_type>())
-    , regexCache(makeRegexCache())
 #if NIX_USE_BOEHMGC
     , baseEnvP(std::allocate_shared<Env *>(traceable_allocator<Env *>(), &mem.allocEnv(BASE_ENV_SIZE)))
     , baseEnv(**baseEnvP)
@@ -413,6 +427,14 @@ EvalState::EvalState(
         });
 
     createBaseEnv(settings);
+
+    /* Create the extensions. This is done after creating the base
+       environment so that they can evaluate Nix code. Copy the
+       factories so we don't hold the lock while calling them. */
+    auto factories = *extensionFactories().lock();
+    extensions.reserve(factories.size());
+    for (auto & factory : factories)
+        extensions.push_back(factory(*this));
 
     /* Register function call tracer. */
     if (settings.traceFunctionCalls)
@@ -1247,6 +1269,8 @@ void EvalState::resetFileCache()
     inputCache->clear();
     lookupPathResolved->clear();
     rootFS->invalidateCache();
+    for (auto & ext : extensions)
+        ext->resetFileCache();
 }
 
 void EvalState::eval(Expr * e, Value & v)
@@ -2415,18 +2439,10 @@ void ExprPos::eval(EvalState & state, Env & env, Value & v)
     state.mkPos(v, pos);
 }
 
-void EvalState::tryFixupBlackHolePos(Value & v, PosIdx pos)
+void EvalState::fixupBlackHolePos(InfiniteRecursionError & e, PosIdx pos)
 {
-    if (!v.isBlackhole())
-        return;
-    auto e = std::current_exception();
-    try {
-        std::rethrow_exception(e);
-    } catch (InfiniteRecursionError & e) {
-        if (!e.hasPos())
-            e.atPos(positions[pos]);
-    } catch (...) {
-    }
+    if (!e.hasPos())
+        e.atPos(positions[pos]);
 }
 
 void EvalState::forceValueDeep(Value & v)
@@ -3328,8 +3344,6 @@ void EvalState::printStatistics()
     topObj["nrLookups"] = nrLookups.load();
     topObj["nrPrimOpCalls"] = nrPrimOpCalls.load();
     topObj["nrFunctionCalls"] = nrFunctionCalls.load();
-    topObj["nrWasmGuestAllocs"] = nrWasmGuestAllocs.load();
-    topObj["wasmGuestAllocBytes"] = wasmGuestAllocBytes.load();
 #if NIX_USE_BOEHMGC
     topObj["gc"] = {
         {"heapSize", heapSize},
@@ -3337,6 +3351,9 @@ void EvalState::printStatistics()
         {"cycles", gcCycles},
     };
 #endif
+
+    for (auto & ext : extensions)
+        ext->addStatistics(topObj);
 
     if (countCalls) {
         {

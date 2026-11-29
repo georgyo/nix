@@ -5,8 +5,6 @@
 #include "nix/store/globals.hh"
 #include "nix/util/environment-variables.hh"
 #include "nix/util/thread-pool.hh"
-#include "nix/util/current-process.hh"
-#include "nix/util/sync.hh"
 #include "nix/util/system-error.hh"
 
 #include <filesystem>
@@ -117,11 +115,11 @@ ref<StoreConfig> resolveStoreConfig(StoreReference && storeURI)
 
 std::list<ref<Store>> getDefaultSubstituters()
 {
-    static Sync<std::optional<std::list<ref<Store>>>> stores_;
-
-    auto stores(stores_.lock());
-
-    if (!*stores) {
+    /* Note: quickExit() doesn't destroy these stores, since other
+       threads (e.g. the curl worker thread) may still be using
+       them. Resources that must not outlive the process (like SSH
+       master processes) are cleaned up by atQuickExit() handlers. */
+    static auto stores([]() {
         std::set<StoreReference> done;
         std::vector<StoreReference> refs;
         for (const auto & ref : settings.getWorkerSettings().substituters.get())
@@ -152,23 +150,17 @@ std::list<ref<Store>> getDefaultSubstituters()
             });
         pool.process();
 
-        std::list<ref<Store>> res;
+        std::list<ref<Store>> stores;
         for (auto & store : opened)
             if (store)
-                res.push_back(ref<Store>(store));
+                stores.push_back(ref<Store>(store));
 
-        res.sort([](ref<Store> & a, ref<Store> & b) { return a->config.priority < b->config.priority; });
+        stores.sort([](ref<Store> & a, ref<Store> & b) { return a->config.priority < b->config.priority; });
 
-        *stores = std::move(res);
+        return stores;
+    }());
 
-        /* Close the substituters on exit, since they may own
-           resources that need cleaning up (e.g. SSH master
-           processes). The stores are destroyed outside of the
-           lock. */
-        atQuickExit([]() { auto stores = std::exchange(*stores_.lock(), std::nullopt); });
-    }
-
-    return **stores;
+    return stores;
 }
 
 Implementations::Map & Implementations::registered()

@@ -10,8 +10,57 @@
 
 #include <array>
 #include <vector>
+#include <map>
 
 namespace nix {
+
+#ifndef _WIN32
+
+namespace {
+
+/**
+ * Resources of an `SSHMaster` that must be cleaned up on exit.
+ */
+struct MasterResources
+{
+    /**
+     * The PID of the `ssh -M` process, or -1 if it's not running.
+     */
+    pid_t pid = -1;
+
+    std::filesystem::path tmpDir;
+};
+
+/**
+ * The resources of the `SSHMaster`s that haven't been destroyed yet.
+ * quickExit() kills their master processes and deletes their
+ * temporary directories, since an `SSHMaster` may never be destroyed
+ * (e.g. if a reference to the store that owns it is leaked), and its
+ * `ssh -M -N` process would otherwise keep running after we exit.
+ */
+Sync<std::map<const SSHMaster *, MasterResources>> & liveMasters()
+{
+    /* Leaked, so that it's never destroyed by static destructors. */
+    static auto & masters = []() -> auto & {
+        auto & masters = *new Sync<std::map<const SSHMaster *, MasterResources>>;
+        atQuickExit([&masters]() {
+            for (auto & [_, res] : *masters.lock()) {
+                if (res.pid != -1)
+                    ::kill(res.pid, SIGKILL);
+                /* Note: not using deletePath(), since that throws
+                   if we're exiting because of an interrupt. */
+                std::error_code ec;
+                std::filesystem::remove_all(res.tmpDir, ec);
+            }
+        });
+        return masters;
+    }();
+    return masters;
+}
+
+} // namespace
+
+#endif
 
 static std::string parsePublicHostKey(std::string_view host, std::string_view sshPublicHostKey)
 {
@@ -111,6 +160,21 @@ SSHMaster::SSHMaster(
     }())
 {
     checkValidAuthority(authority);
+
+#ifndef _WIN32
+    if (tmpDir)
+        liveMasters().lock()->emplace(this, MasterResources{.tmpDir = tmpDir->path()});
+#endif
+}
+
+SSHMaster::~SSHMaster()
+{
+    /* Our members clean up the master process and the temporary
+       directory. */
+#ifndef _WIN32
+    if (tmpDir)
+        liveMasters().lock()->erase(this);
+#endif
 }
 
 void SSHMaster::addCommonSSHOpts(OsStrings & args, std::optional<std::filesystem::path> socketPath)
@@ -275,11 +339,19 @@ std::optional<std::filesystem::path> SSHMaster::startMaster()
 
     // Check if the master is still alive before returning the cached socket.
 #ifndef _WIN32
-    if (state->sshMaster && state->sshMaster.isAlive())
+    if (state->sshMaster) {
+        /* Hold the registry lock while checking, since isAlive()
+           reaps the master if it has exited, after which its PID may
+           be reused. */
+        auto masters(liveMasters().lock());
+        if (state->sshMaster.isAlive())
+            return state->socketPath;
+        masters->at(this).pid = -1;
+    }
 #else
     if (state->sshMaster)
-#endif
         return state->socketPath;
+#endif
 
     assert(tmpDir);
     state->socketPath = tmpDir->path() / "ssh.sock";
@@ -313,6 +385,10 @@ std::optional<std::filesystem::path> SSHMaster::startMaster()
         std::to_array<FdRedirection>({
             {.from = out.writeSide.get(), .to = FdRedirection::stdOut},
         }));
+
+#ifndef _WIN32
+    liveMasters().lock()->at(this).pid = state->sshMaster;
+#endif
 
     out.writeSide.close();
 

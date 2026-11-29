@@ -85,7 +85,7 @@ let
           exit 1
         }
 
-        bad_ownership=$(find /nix/store/ -mindepth 1 ! \( -user root -group root \) -print -quit)
+        bad_ownership=$(find /nix/store/ -mindepth 1 ! \( -user root -group root ! -writable \) -print -quit)
         if [ -n "$bad_ownership" ]; then
           echo "bad store object ownership in the store after install:"
           stat "$bad_ownership"

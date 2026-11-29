@@ -73,7 +73,13 @@ scope: {
           NIX_CFLAGS_COMPILE = toString (
             [
               "-DINITIAL_MARK_STACK_SIZE=1048576"
-              "-DGC_MANY_BLOCKS_DEFAULT=64"
+              # Number of heap blocks (4 KiB each) handed to a thread's
+              # free list per refill. Larger values reduce contention on
+              # the allocation lock, but every (thread, object kind,
+              # size class) holds such a batch, which is counted as
+              # allocated and touched immediately. 64 wasted hundreds
+              # of MiB with parallel evaluation.
+              "-DGC_MANY_BLOCKS_DEFAULT=8"
               # Disable black-listing (avoiding allocation on pages that
               # false pointers refer to). The black lists are hash
               # tables covering 8 GiB of address space; on larger heaps
@@ -185,6 +191,40 @@ scope: {
           }
       );
 
+  # Force the s2n TLS backend in aws-c-io on macOS; Apple SecureTransport is not
+  # fork-safe and crashes daemon workers (NixOS/nix#15857). Override it across
+  # the whole aws-c-* stack so one aws-c-io is shared. These are attributes of
+  # the scope (rather than local to `aws-crt-cpp`) because nix-make links
+  # against the aws-c-* libraries directly, so it must use the same ones.
+  aws-c-io =
+    if !stdenv.hostPlatform.isDarwin then
+      pkgs.aws-c-io
+    else
+      pkgs.aws-c-io.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [ ./patches/aws-c-io-s2n-darwin.patch ];
+      });
+
+  aws-c-http = pkgs.aws-c-http.override { inherit (scope) aws-c-io; };
+
+  aws-c-auth = pkgs.aws-c-auth.override { inherit (scope) aws-c-io aws-c-http; };
+
+  aws-c-event-stream = pkgs.aws-c-event-stream.override { inherit (scope) aws-c-io; };
+
+  aws-c-mqtt = pkgs.aws-c-mqtt.override { inherit (scope) aws-c-io aws-c-http; };
+
+  aws-c-s3 = pkgs.aws-c-s3.override { inherit (scope) aws-c-io aws-c-http aws-c-auth; };
+
+  aws-crt-cpp = pkgs.aws-crt-cpp.override {
+    inherit (scope)
+      aws-c-io
+      aws-c-http
+      aws-c-auth
+      aws-c-event-stream
+      aws-c-mqtt
+      aws-c-s3
+      ;
+  };
+
   sqlite =
     if !stdenv.hostPlatform.isWindows then
       pkgs.sqlite
@@ -225,34 +265,6 @@ scope: {
       meta = builtins.removeAttrs prevAttrs.meta [ "changelog" ];
     }
   );
-
-  # Force the s2n TLS backend in aws-c-io on macOS; Apple SecureTransport is not
-  # fork-safe and crashes daemon workers (NixOS/nix#15857). Override it across
-  # the whole aws-c-* stack so one aws-c-io is shared.
-  aws-crt-cpp =
-    if !stdenv.hostPlatform.isDarwin then
-      pkgs.aws-crt-cpp
-    else
-      let
-        aws-c-io = pkgs.aws-c-io.overrideAttrs (old: {
-          patches = (old.patches or [ ]) ++ [ ./patches/aws-c-io-s2n-darwin.patch ];
-        });
-        aws-c-http = pkgs.aws-c-http.override { inherit aws-c-io; };
-        aws-c-auth = pkgs.aws-c-auth.override { inherit aws-c-io aws-c-http; };
-        aws-c-event-stream = pkgs.aws-c-event-stream.override { inherit aws-c-io; };
-        aws-c-mqtt = pkgs.aws-c-mqtt.override { inherit aws-c-io aws-c-http; };
-        aws-c-s3 = pkgs.aws-c-s3.override { inherit aws-c-io aws-c-http aws-c-auth; };
-      in
-      pkgs.aws-crt-cpp.override {
-        inherit
-          aws-c-io
-          aws-c-http
-          aws-c-auth
-          aws-c-event-stream
-          aws-c-mqtt
-          aws-c-s3
-          ;
-      };
 
   # TODO Hack until https://github.com/NixOS/nixpkgs/issues/45462 is fixed.
   # TODO Boost 1.91 has a regression in boost.url :(

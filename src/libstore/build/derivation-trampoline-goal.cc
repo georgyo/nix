@@ -66,6 +66,17 @@ std::string DerivationTrampolineGoal::key()
     }.to_string(worker.store);
 }
 
+/**
+ * Make `drvPath` a temporary root in both the eval store and the main
+ * store, since the derivation can be in either of them (see below).
+ */
+static void addDrvTempRoot(Worker & worker, const StorePath & drvPath)
+{
+    worker.evalStore.addTempRoot(drvPath);
+    if (&worker.store != &worker.evalStore)
+        worker.store.addTempRoot(drvPath);
+}
+
 Goal::Co<Goal::ExitCode> DerivationTrampolineGoal::init(Co<Result> work)
 {
     auto result = co_await std::move(work);
@@ -101,6 +112,14 @@ Goal::Co<DerivationTrampolineGoal::LoadResult> DerivationTrampolineGoal::loadDer
             } catch (MissingRealisation &) {
                 return std::nullopt;
             }
+            /* Make `drvPath` a temporary root *before* checking
+               whether it's valid. Otherwise the garbage collector
+               could delete it right after the check, and we would
+               skip obtaining it but then fail to read it below. If
+               the garbage collector is deleting it right now,
+               `addTempRoot()` waits for that to finish, so the
+               check will see that it's gone. */
+            addDrvTempRoot(worker, drvPath);
             auto cond = worker.evalStore.isValidPath(drvPath) || worker.store.isValidPath(drvPath);
             return cond ? std::optional{drvPath} : std::nullopt;
         }()) {
@@ -128,7 +147,7 @@ Goal::Co<DerivationTrampolineGoal::LoadResult> DerivationTrampolineGoal::loadDer
     /* `drvPath' should already be a root, but let's be on the safe
        side: if the user forgot to make it a root, we wouldn't want
        things being garbage collected while we're busy. */
-    worker.evalStore.addTempRoot(drvPath);
+    addDrvTempRoot(worker, drvPath);
 
     /* Get the derivation. It is probably in the eval store, but it might be in the main store:
 
@@ -140,7 +159,9 @@ Goal::Co<DerivationTrampolineGoal::LoadResult> DerivationTrampolineGoal::loadDer
         for (auto * drvStore : {&worker.evalStore, &worker.store})
             if (drvStore->isValidPath(drvPath))
                 return drvStore->readDerivation(drvPath);
-        assert(false);
+        /* This can only happen if something deleted the derivation
+           despite the temporary root. */
+        throw Error("derivation '%s' disappeared while trying to build it", worker.store.printStorePath(drvPath));
     }();
 
     co_return std::pair{std::move(drvPath), std::move(drv)};

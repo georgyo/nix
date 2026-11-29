@@ -69,6 +69,15 @@ public:
         bool compress,
         Descriptor logFD = INVALID_DESCRIPTOR);
 
+    /**
+     * Not copyable or movable, since the cleanup registry (see
+     * `ssh.cc`) refers to it by address.
+     */
+    SSHMaster(const SSHMaster &) = delete;
+    SSHMaster(SSHMaster &&) = delete;
+
+    ~SSHMaster();
+
     struct Connection
     {
         Pid sshPid;

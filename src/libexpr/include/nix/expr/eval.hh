@@ -243,10 +243,6 @@ struct WhileTryingToUse
 
 std::ostream & operator<<(std::ostream & os, WhileTryingToUse w);
 
-struct RegexCache;
-
-ref<RegexCache> makeRegexCache();
-
 struct DebugTrace
 {
     /* WARNING: Converting PosIdx -> Pos should be done with extra care. This is
@@ -383,7 +379,7 @@ public:
 
     /**
      * Allocates @p count * sizeof(T) + N contiguous bytes.
-     * @throws bad_alloc if the computation would overflow.
+     * Calls `outOfMemory()` if the computation would overflow.
      */
     template<typename T, std::size_t N = 0>
     inline void * allocBytes(size_t count);
@@ -479,7 +475,7 @@ public:
     ReplExitStatus (*debugRepl)(ref<EvalState> es, const ValMap & extraEnv);
     bool debugStop;
     bool inDebugger = false;
-    int trylevel;
+    std::atomic<int> trylevel;
     std::list<DebugTrace> debugTraces;
     boost::unordered_flat_map<const Expr *, const std::shared_ptr<const StaticEnv>> exprEnvs;
 
@@ -553,11 +549,6 @@ private:
         boost::
             concurrent_flat_map<std::string, std::shared_ptr<LookupPathResolvedState>, StringViewHash, std::equal_to<>>>
         lookupPathResolved;
-
-    /**
-     * Cache used by prim_match().
-     */
-    const ref<RegexCache> regexCache;
 
 public:
 
@@ -724,7 +715,12 @@ public:
         v.force(*this, pos);
     }
 
-    void tryFixupBlackHolePos(Value & v, PosIdx pos);
+    /**
+     * Give an infinite recursion error that doesn't have a position
+     * yet the position `pos` of the thunk that it's propagating
+     * through.
+     */
+    void fixupBlackHolePos(InfiniteRecursionError & e, PosIdx pos);
 
 public:
 
@@ -1183,10 +1179,6 @@ private:
     Counter nrFunctionCalls;
 
 public:
-    // Buffers allocated in Wasm guests on behalf of host functions (e.g. `read_file_v2`).
-    Counter nrWasmGuestAllocs;
-    Counter wasmGuestAllocBytes;
-
     Counter nrThunksAwaited;
     Counter nrThunksAwaitedSlow;
     Counter microsecondsWaiting;
@@ -1224,8 +1216,6 @@ private:
     friend struct ExprPath;
     friend struct ExprSelect;
     friend void prim_getAttr(EvalState & state, CallSite callSite, Value * const * args, Value & v);
-    friend void prim_match(EvalState & state, CallSite callSite, Value * const * args, Value & v);
-    friend void prim_split(EvalState & state, CallSite callSite, Value * const * args, Value & v);
 
     friend struct Value;
     friend class ListBuilder;
@@ -1277,6 +1267,107 @@ public:
     {
         futures.spawn(priority, makeWork(std::move(t)));
     }
+
+    /**
+     * Base class for extensions of `EvalState`, i.e. per-`EvalState`
+     * state that is owned by some component outside of `EvalState`
+     * (e.g. a cache used by a primop). See `RegisterExtension`.
+     *
+     * The virtual methods are hooks that are called by the
+     * corresponding methods of `EvalState`.
+     */
+    struct Extension
+    {
+        virtual ~Extension();
+
+        /**
+         * Add statistics to the top-level JSON object printed by
+         * `EvalState::printStatistics()`.
+         */
+        virtual void addStatistics(nlohmann::json & topObj) {}
+
+        /**
+         * Clear any caches that may become stale if files change. Called
+         * by `EvalState::resetFileCache()`.
+         */
+        virtual void resetFileCache() {}
+    };
+
+    using ExtensionFactory = std::unique_ptr<Extension> (*)(EvalState &);
+
+    /**
+     * Register an extension of `EvalState` of type `T`, which must be
+     * a subclass of `EvalState::Extension`. This must be a static
+     * object. Every `EvalState` gets its own instance of `T`, which
+     * can be retrieved using `EvalState::getExtension()`.
+     *
+     * The instance is created during the construction of the
+     * `EvalState`, after the base environment has been set up, so
+     * the constructor of `T` can evaluate Nix code. If `T` has a
+     * constructor that takes an `EvalState &`, it is used; otherwise
+     * `T` is default-constructed.
+     *
+     * Since multiple threads may evaluate concurrently, `T` must be
+     * thread-safe.
+     *
+     * Note: `EvalState` is not scanned by the garbage collector, so if
+     * `T` holds pointers to GC-allocated objects (like `Value *`), it
+     * must keep them reachable itself, e.g. by using `RootValue` or
+     * `traceable_allocator`.
+     */
+    template<typename T>
+        requires std::derived_from<T, Extension>
+    struct RegisterExtension
+    {
+        /**
+         * The index of this extension in `EvalState::extensions`.
+         */
+        const size_t index;
+
+        RegisterExtension()
+            : index(registerExtension(&create))
+        {
+        }
+
+    private:
+
+        static std::unique_ptr<Extension> create(EvalState & state)
+        {
+            if constexpr (std::is_constructible_v<T, EvalState &>)
+                return std::make_unique<T>(state);
+            else
+                return std::make_unique<T>();
+        }
+    };
+
+    /**
+     * Return this `EvalState`'s instance of the extension `ext`.
+     */
+    template<typename T>
+    T & getExtension(const RegisterExtension<T> & ext)
+    {
+        /* This fails if `ext` was registered after this `EvalState`
+           was created, e.g. by a library loaded using `dlopen()`. */
+        assert(ext.index < extensions.size());
+        return static_cast<T &>(*extensions[ext.index]);
+    }
+
+private:
+
+    static size_t registerExtension(ExtensionFactory factory);
+
+    /**
+     * The instances of the extensions registered using
+     * `RegisterExtension`, indexed by `RegisterExtension::index`.
+     *
+     * Note: keep this just before `executor`, so that it's destroyed
+     * after `executor` but before all other members. That way,
+     * extensions can use the rest of `EvalState` in their
+     * destructors.
+     */
+    std::vector<std::unique_ptr<Extension>> extensions;
+
+public:
 
     /**
      * Worker threads manager.

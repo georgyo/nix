@@ -262,8 +262,6 @@ struct GitInputScheme : InputScheme
                     .type = "String",
                     .required = false,
                     .doc = R"(
-                      By default, this has no effect. This becomes relevant only once `shallow` cloning is disabled.
-
                       A [Git reference](https://git-scm.com/book/en/v2/Git-Internals-Git-References), such as a branch or tag name.
 
                       Default: `"HEAD"`
@@ -289,9 +287,10 @@ struct GitInputScheme : InputScheme
                     .required = false,
                     .doc = R"(
                       Make a shallow clone when fetching the Git tree.
-                      When this is enabled, the options `ref` and `allRefs` have no effect anymore.
+                      This is faster, but `revCount` isn't computed.
+                      Even if this is disabled, Nix makes a shallow clone if `revCount` is already known (e.g. when fetching a locked input).
 
-                      Default: `true`
+                      Default: `false`
                     )",
                 },
             },
@@ -359,8 +358,6 @@ struct GitInputScheme : InputScheme
                     .type = "Bool",
                     .required = false,
                     .doc = R"(
-                      By default, this has no effect. This becomes relevant only once `shallow` cloning is disabled.
-
                       Whether to fetch all references (eg. branches and tags) of the repository.
                       With this argument being true, it's possible to load a `rev` from *any* `ref`.
                       (Without setting this option, only `rev`s from the specified `ref` are supported).
@@ -845,6 +842,18 @@ struct GitInputScheme : InputScheme
     }
 
     /**
+     * Throw an error if `repo` is a shallow repository. This must be checked if `shallow = false`, since then we
+     * promise to provide `revCount`, which a shallow repository can't compute.
+     */
+    void checkNotShallow(GitRepo & repo, const RepoInfo & repoInfo) const
+    {
+        if (repo.isShallow())
+            throw Error(
+                "'%s' is a shallow Git repository, but shallow repositories are only allowed when `shallow = true;` is specified",
+                repoInfo.locationToArg());
+    }
+
+    /**
      * Decide whether we can do a shallow clone, which is faster. This is possible if the user explicitly specified
      * `shallow = true`, or if we already have a `revCount`.
      */
@@ -1129,13 +1138,7 @@ struct GitInputScheme : InputScheme
 
         /* Like lastModified, skip revCount if supplied by the caller. */
         if (!shallow && !input.attrs.contains("revCount")) {
-            auto isShallow = repo->isShallow();
-
-            if (isShallow && !shallow)
-                throw Error(
-                    "'%s' is a shallow Git repository, but shallow repositories are only allowed when `shallow = true;` is specified",
-                    repoInfo.locationToArg());
-
+            checkNotShallow(*repo, repoInfo);
             input.attrs.insert_or_assign("revCount", lazyRevCount(settings, repoInfo, repoDir, rev));
         }
 
@@ -1290,6 +1293,9 @@ struct GitInputScheme : InputScheme
                 attrs.insert_or_assign("url", submodulePath.string());
                 attrs.insert_or_assign("exportIgnore", Explicit<bool>{exportIgnore});
                 attrs.insert_or_assign("submodules", Explicit<bool>{true});
+                /* Nothing needs the `revCount` of a submodule, so don't require one. This allows shallow submodule
+                   checkouts (e.g. as created by `shallow = true` in `.gitmodules`). */
+                attrs.insert_or_assign("shallow", Explicit<bool>{true});
                 // TODO: fall back to getAccessorFromCommit-like fetch when submodules aren't checked out
                 // attrs.insert_or_assign("allRefs", Explicit<bool>{ true });
 
@@ -1323,6 +1329,7 @@ struct GitInputScheme : InputScheme
                 if (rev == nullRev) {
                     input.attrs.insert_or_assign("revCount", uint64_t(0));
                 } else {
+                    checkNotShallow(*repo, repoInfo);
                     input.attrs.insert_or_assign("revCount", lazyRevCount(settings, repoInfo, repoPath, rev));
                 }
             }

@@ -80,6 +80,7 @@ sources = files(
   'suggestions.cc',
   'tarfile.cc',
   'terminal.cc',
+  'thread-pool.cc',
   'topo-sort.cc',
   'url.cc',
   'users.cc',
