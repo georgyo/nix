@@ -356,10 +356,14 @@ struct Activity
         result(resSetExpected, type2, expected);
     }
 
-    void result(ResultType type, const nlohmann::json & json) const
-    {
-        logger.result(id, type, json);
-    }
+    /**
+     * Defined out of line, since overload resolution of
+     * `Logger::result()` needs the complete `nlohmann::json` type:
+     * otherwise the check whether it converts to
+     * `std::span<const Logger::Field>` is cached as false, and GCC
+     * errors out in a unity build when it later becomes true.
+     */
+    void result(ResultType type, const nlohmann::json & json) const;
 
     template<typename... Args>
         requires(!(std::is_constructible_v<std::span<const Logger::Field>, std::remove_cvref_t<Args>> || ...))

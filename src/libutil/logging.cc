@@ -644,6 +644,11 @@ bool handleJSONLogMessage(
     return handleJSONLogMessage(*json, act, activities, source, trusted);
 }
 
+void Activity::result(ResultType type, const nlohmann::json & json) const
+{
+    logger.result(id, type, json);
+}
+
 Activity::~Activity()
 {
     try {
