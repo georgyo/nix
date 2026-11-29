@@ -18,7 +18,7 @@ static ref<AllowListSourceAccessor> makeAllowList(
 TEST(AllowListSourceAccessor, isAllowed)
 {
     auto accessor = makeAllowList(
-        makeEmptySourceAccessor(),
+        makeEmptyDirectorySourceAccessor(),
         {
             CanonPath("foo/bar"),
             CanonPath("foo!"),
@@ -48,14 +48,14 @@ TEST(AllowListSourceAccessor, isAllowed)
 
 TEST(AllowListSourceAccessor, empty)
 {
-    auto accessor = makeAllowList(makeEmptySourceAccessor(), {});
+    auto accessor = makeAllowList(makeEmptyDirectorySourceAccessor(), {});
     ASSERT_FALSE(accessor->isAllowed(CanonPath::root));
     ASSERT_FALSE(accessor->isAllowed(CanonPath("foo")));
 }
 
 TEST(AllowListSourceAccessor, allowRoot)
 {
-    auto accessor = makeAllowList(makeEmptySourceAccessor(), {CanonPath::root});
+    auto accessor = makeAllowList(makeEmptyDirectorySourceAccessor(), {CanonPath::root});
     ASSERT_TRUE(accessor->isAllowed(CanonPath::root));
     ASSERT_TRUE(accessor->isAllowed(CanonPath("foo/bar")));
 }
@@ -64,21 +64,21 @@ TEST(AllowListSourceAccessor, allowedPaths)
 {
     /* This is how the Git workdir accessor uses it: the root is
        always allowed, but its children only if they're listed. */
-    auto accessor = makeAllowList(makeEmptySourceAccessor(), {CanonPath("dir/file")}, {CanonPath::root});
+    auto accessor = makeAllowList(makeEmptyDirectorySourceAccessor(), {CanonPath("dir/file")}, {CanonPath::root});
     ASSERT_TRUE(accessor->isAllowed(CanonPath::root));
     ASSERT_TRUE(accessor->isAllowed(CanonPath("dir")));
     ASSERT_TRUE(accessor->isAllowed(CanonPath("dir/file")));
     ASSERT_FALSE(accessor->isAllowed(CanonPath("dir/other")));
     ASSERT_FALSE(accessor->isAllowed(CanonPath("other")));
 
-    auto accessor2 = makeAllowList(makeEmptySourceAccessor(), {}, {CanonPath::root});
+    auto accessor2 = makeAllowList(makeEmptyDirectorySourceAccessor(), {}, {CanonPath::root});
     ASSERT_TRUE(accessor2->isAllowed(CanonPath::root));
     ASSERT_FALSE(accessor2->isAllowed(CanonPath("foo")));
 }
 
 TEST(AllowListSourceAccessor, allowPrefix)
 {
-    auto accessor = makeAllowList(makeEmptySourceAccessor(), {});
+    auto accessor = makeAllowList(makeEmptyDirectorySourceAccessor(), {});
     ASSERT_FALSE(accessor->isAllowed(CanonPath("/nix/store/abc-foo/bar")));
 
     accessor->allowPrefix(CanonPath("/nix/store/abc-foo"));
@@ -115,8 +115,8 @@ TEST(AllowListSourceAccessor, readDirectory)
        listed, but only the allowed entries are visible. */
     auto root = accessor->readDirectory(CanonPath::root);
     ASSERT_EQ(root.size(), 2);
-    ASSERT_TRUE(root.contains("a"));
-    ASSERT_TRUE(root.contains("b"));
+    ASSERT_TRUE(root.contains("a"_filename));
+    ASSERT_TRUE(root.contains("b"_filename));
 
     /* `/a` is an allowed prefix, so all its entries are visible. */
     ASSERT_EQ(accessor->readDirectory(CanonPath("/a")).size(), 2);
@@ -124,7 +124,7 @@ TEST(AllowListSourceAccessor, readDirectory)
     /* `/b` is only an ancestor of `/b/y`. */
     auto b = accessor->readDirectory(CanonPath("/b"));
     ASSERT_EQ(b.size(), 1);
-    ASSERT_TRUE(b.contains("y"));
+    ASSERT_TRUE(b.contains("y"_filename));
 
     ASSERT_THROW(accessor->readDirectory(CanonPath("/c")), RestrictedPathError);
 }

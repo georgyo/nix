@@ -1,6 +1,3 @@
-#include <limits>
-#include <sstream>
-
 #include "nix/expr/print.hh"
 #include "nix/util/ansicolor.hh"
 #include "nix/util/signals.hh"
@@ -10,6 +7,10 @@
 #include "nix/expr/eval.hh"
 
 #include <boost/unordered/unordered_flat_set.hpp>
+
+#include <limits>
+#include <sstream>
+#include <ostream>
 
 namespace nix {
 
@@ -76,7 +77,7 @@ std::ostream & printLiteralBool(std::ostream & str, bool boolean)
 // Returns `true' is a string is a reserved keyword which requires quotation
 // when printing attribute set field names.
 //
-// This list should generally be kept in sync with `./lexer.l'.
+// This list should generally be kept in sync with `parser/lexer.cc'.
 // You can test if a keyword needs to be added by running:
 //   $ nix eval --expr '{ <KEYWORD> = 1; }'
 // For example `or' doesn't need to be quoted.

@@ -2,17 +2,15 @@
 
 namespace nix {
 
-int fuzzParseDumpCommon(std::string_view s, bool acceptInvalid)
+int fuzzParseDumpCommon(std::string_view s, bool acceptInvalid, bool useCaseHack)
 {
     struct DrainingFileSystemObjectSink : NullFileSystemObjectSink
     {
-        void createRegularFile(const CanonPath &, fun<void(CreateRegularFileSink &)> func) override
+        void createRegularFile(bool, RegularFileCreatedCallback func) override
         {
-            struct : CreateRegularFileSink
+            struct : OnRegularFile
             {
                 void operator()(std::string_view) override {}
-
-                void isExecutable() override {}
             } sink;
 
             func(sink);
@@ -28,7 +26,7 @@ int fuzzParseDumpCommon(std::string_view s, bool acceptInvalid)
     auto parse = [&](FileSystemObjectSink & sink) {
         nix::StringSource source{s};
         try {
-            nix::parseDump(sink, source);
+            nix::parseDump(sink, source, useCaseHack);
             return ParseResult{.accepted = true, .consumed = source.pos};
         } catch (const nix::Error &) {
             return ParseResult{.accepted = false, .consumed = source.pos};

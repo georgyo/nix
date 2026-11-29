@@ -1,5 +1,5 @@
 #include "nix/store/builtins.hh"
-#include "nix/store/parsed-derivations.hh"
+#include "nix/store/derivation/structured-attrs.hh"
 #include "nix/fetchers/fetchers.hh"
 #include "nix/fetchers/fetch-settings.hh"
 #include "nix/util/archive.hh"
@@ -34,7 +34,7 @@ static void builtinFetchTree(const BuiltinBuilderContext & ctx)
 
     auto input = Input::fromAttrs(jsonToAttrs(ctx.drv.structuredAttrs->structuredAttrs.at("input")));
 
-    std::cerr << fmt("fetching '%s'...\n", input.to_string());
+    writeToStderr(fmt("fetching '%s'...\n", input.to_string()));
 
     /* Functions like downloadFile() expect a store. We can't use the
        real one since we're in a forked process. FIXME: use recursive
@@ -45,7 +45,8 @@ static void builtinFetchTree(const BuiltinBuilderContext & ctx)
 
     auto source = sinkToSource([&](Sink & sink) { accessor->dumpPath(CanonPath::root, sink); });
 
-    restorePath(ctx.outputs.at("out"), *source);
+    auto sink = RestoreSink::forPath(ctx.outputs.at("out"), /*startFsync=*/false);
+    parseDump(sink, *source);
 }
 
 static RegisterBuiltinBuilder registerUnpackChannel("fetch-tree", builtinFetchTree);

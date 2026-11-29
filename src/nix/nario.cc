@@ -102,72 +102,78 @@ struct CmdNarioImport : StoreCommand, MixNoCheckSigs
 
 static auto rCmdNarioImport = registerCommand2<CmdNarioImport>({"nario", "import"});
 
+namespace {
+
+/**
+ * A sink that records the listing of a file system object in `json`.
+ */
+struct NarListingSink : FileSystemObjectSink
+{
+    nlohmann::json & json;
+
+    NarListingSink(nlohmann::json & json)
+        : json(json)
+    {
+    }
+
+    void createDirectory(DirectoryCreatedCallback callback) override
+    {
+        json = {{"type", "directory"}, {"entries", nlohmann::json::object()}};
+
+        struct : OnDirectory
+        {
+            nlohmann::json * entries;
+
+            void createChild(FilenameView fileName, ChildCreatedCallback callback) override
+            {
+                auto [i, inserted] = entries->emplace(std::string(fileName.str()), nlohmann::json::object());
+                assert(inserted);
+                NarListingSink childSink{i.value()};
+                callback(childSink);
+            }
+        } dirSink;
+
+        dirSink.entries = &json["entries"];
+        callback(dirSink);
+    }
+
+    void createRegularFile(bool isExecutable, RegularFileCreatedCallback callback) override
+    {
+        struct : OnRegularFile
+        {
+            std::optional<uint64_t> size;
+
+            void operator()(std::string_view data) override {}
+
+            void preallocateContents(uint64_t s) override
+            {
+                size = s;
+            }
+        } crf;
+
+        crf.skipContents = true;
+
+        callback(crf);
+
+        json = {{"type", "regular"}, {"size", crf.size.value()}};
+        if (isExecutable)
+            json.emplace("executable", true);
+    }
+
+    void createSymlink(const std::string & target) override
+    {
+        json = {{"type", "symlink"}, {"target", target}};
+    }
+};
+
+} // namespace
+
 nlohmann::json listNar(Source & source)
 {
-    struct : FileSystemObjectSink
-    {
-        nlohmann::json root = nlohmann::json::object();
-
-        nlohmann::json & makeObject(const CanonPath & path, std::string_view type)
-        {
-            auto * cur = &root;
-            for (auto & c : path) {
-                assert((*cur)["type"] == "directory");
-                auto i = (*cur)["entries"].emplace(c, nlohmann::json::object()).first;
-                cur = &i.value();
-            }
-            auto inserted = cur->emplace("type", type).second;
-            assert(inserted);
-            return *cur;
-        }
-
-        void createDirectory(const CanonPath & path) override
-        {
-            auto & j = makeObject(path, "directory");
-            j["entries"] = nlohmann::json::object();
-        }
-
-        void createRegularFile(const CanonPath & path, fun<void(CreateRegularFileSink &)> func) override
-        {
-            struct : CreateRegularFileSink
-            {
-                bool executable = false;
-                std::optional<uint64_t> size;
-
-                void operator()(std::string_view data) override {}
-
-                void preallocateContents(uint64_t s) override
-                {
-                    size = s;
-                }
-
-                void isExecutable() override
-                {
-                    executable = true;
-                }
-            } crf;
-
-            crf.skipContents = true;
-
-            func(crf);
-
-            auto & j = makeObject(path, "regular");
-            j.emplace("size", crf.size.value());
-            if (crf.executable)
-                j.emplace("executable", true);
-        }
-
-        void createSymlink(const CanonPath & path, const std::string & target) override
-        {
-            auto & j = makeObject(path, "symlink");
-            j.emplace("target", target);
-        }
-
-    } parseSink;
-
+    nlohmann::json root = nlohmann::json::object();
+    NarListingSink parseSink{root};
     parseDump(parseSink, source);
-
-    return parseSink.root;
+    return root;
 }
 
 void renderNarListing(const CanonPath & prefix, const nlohmann::json & root, bool longListing)
@@ -189,7 +195,7 @@ void renderNarListing(const CanonPath & prefix, const nlohmann::json & root, boo
 
         if (type == "directory") {
             for (auto & entry : json["entries"].items()) {
-                recurse(entry.value(), path / entry.key());
+                recurse(entry.value(), path / FilenameView::fromStringAsserting(entry.key()));
             }
         }
     };
@@ -316,7 +322,7 @@ struct CmdNarioList : Command, MixJSON, MixLongListing
 
             ref<SourceAccessor> getFSAccessor(bool requireValidPath) override
             {
-                return makeEmptySourceAccessor();
+                return makeEmptyDirectorySourceAccessor();
             }
 
             std::shared_ptr<SourceAccessor> getFSAccessor(const StorePath & path, bool requireValidPath) override

@@ -337,11 +337,9 @@ buildPhase
 To use an external fuzzing engine, set `fuzzing-engine`:
 
 ```shell
-mesonFlagsArray+=(
-  "-Dunit-tests=false"
-  "-Dfuzzers=true"
-  "-Dfuzzing-engine=$LIB_FUZZING_ENGINE"
-)
+appendToVar mesonFlags "-Dunit-tests=false"
+appendToVar mesonFlags "-Dfuzzers=true"
+appendToVar mesonFlags "-Dfuzzing-engine=$LIB_FUZZING_ENGINE"
 ```
 
 Nix passes this value as one compiler-driver argument.
@@ -398,7 +396,7 @@ The macro name is a convention from [OSS-Fuzz](https://google.github.io/oss-fuzz
 Builds using an external `fuzzing-engine` are expected to pass it themselves, as OSS-Fuzz does.
 
 Anything gated this way is no longer exercised by the fuzzer, so it must be covered by a unit test instead.
-For an example of both halves, see the fixed-output derivation path check in `parseOutput` (`src/libstore/derivation/aterm.cc`) and its test `CAFixedPathMismatch`.
+For an example of both halves, see the fixed-output derivation path check in `ATermSerializer<Output::CAFixed>::parse` (`src/libstore/derivation/aterm.cc`) and its test `CAFixedPathMismatch`.
 
 ## Installer tests
 

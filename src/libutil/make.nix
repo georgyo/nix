@@ -2,7 +2,7 @@
 { lib, nixMake }:
 
 let
-  inherit (nixMake.hostPlatform) isLinux isx86_64;
+  inherit (nixMake.hostPlatform) isLinux isDarwin isx86_64;
 in
 
 nixMake.mkComponent {
@@ -12,12 +12,13 @@ nixMake.mkComponent {
   root = ./.;
 
   # Every .cc file under the root is a compilation unit, except these.
-  # Meson only builds linux/ on Linux.
+  # Meson only builds linux/ on Linux and darwin/ on Darwin.
   excludeSources = [
     "windows"
     "freebsd"
   ]
-  ++ lib.optional (!isLinux) "linux";
+  ++ lib.optional (!isLinux) "linux"
+  ++ lib.optional (!isDarwin) "darwin";
 
   includeDirs = [
     ""

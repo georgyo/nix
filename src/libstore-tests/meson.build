@@ -34,6 +34,7 @@ fuzz_dependencies = deps_private + deps_private_no_pkgconfig
 
 sources = files(
   'build-result.cc',
+  'buildenv.cc',
   'common-protocol.cc',
   'content-address.cc',
   'daemon.cc',
@@ -42,6 +43,7 @@ sources = files(
   'derivation/full-inputs.cc',
   'derivation/invariants.cc',
   'derivation/masked.cc',
+  'derivation/path.cc',
   'derivation/resolution.cc',
   'derivation/write.cc',
   'derived-path.cc',
@@ -88,7 +90,11 @@ if build_unit_tests
     dependency('sqlite3', 'sqlite', version : '>=3.6.19'),
     rapidcheck,
     # See ../libutil-test-support/meson.build
-    cxx.find_library('rapidcheck', dirs : [ rapidcheck.get_variable('libdir') ]),
+    cxx.find_library(
+      'rapidcheck',
+      dirs : [ rapidcheck.get_variable('libdir') ],
+      static : get_option('default_library') == 'static',
+    ),
     dependency('gtest', main : true),
     dependency('gmock'),
   ]

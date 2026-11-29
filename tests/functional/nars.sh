@@ -30,6 +30,18 @@ rm -rf "$TEST_ROOT/out"
 mkdir -p "$TEST_ROOT/out"
 expectStderr 1 nix-store --restore "$TEST_ROOT/out" < "$TEST_ROOT/tmp.nar" | grepQuiet "File exists"
 
+# As with POSIX, a trailing separator means the destination must be a
+# directory, so a regular file cannot be restored there.
+rm -rf "$TEST_ROOT/out"
+expectStderr 1 nix-store --restore "$TEST_ROOT/out/" < "$TEST_ROOT/tmp.nar" | grepQuiet "Is a directory"
+[[ ! -e "$TEST_ROOT/out" ]]
+
+mkdir -p "$TEST_ROOT/dir-src"
+echo hi > "$TEST_ROOT/dir-src/file"
+nix-store --dump "$TEST_ROOT/dir-src" > "$TEST_ROOT/dir.nar"
+nix-store --restore "$TEST_ROOT/out/" < "$TEST_ROOT/dir.nar"
+[[ "$(cat "$TEST_ROOT/out/file")" = hi ]]
+
 # Note that the target of the symlink doesn't exist, but the parent does.
 #
 # A more lenient implementation could allow this, but it would hard/impossible
@@ -51,11 +63,11 @@ rm -rf "$TEST_ROOT/out"
 # must already exist, which conflicts with --restore creating
 # something new.
 rm -rf "$TEST_ROOT/out"
-expectStderr 1 nix-store --restore "$TEST_ROOT/out/." < "$TEST_ROOT/tmp.nar" | grepQuiet "filename cannot be '\.'"
+expectStderr 1 nix-store --restore "$TEST_ROOT/out/." < "$TEST_ROOT/tmp.nar" | grepQuiet "invalid filename: cannot be '\.'"
 
 # Destination with trailing `/..` should fail.
 rm -rf "$TEST_ROOT/out"
-expectStderr 1 nix-store --restore "$TEST_ROOT/out/.." < "$TEST_ROOT/tmp.nar" | grepQuiet "filename cannot be '\.\.'"
+expectStderr 1 nix-store --restore "$TEST_ROOT/out/.." < "$TEST_ROOT/tmp.nar" | grepQuiet "invalid filename: cannot be '\.\.'"
 
 # Empty destination should fail.
 expectStderr 1 nix-store --restore "" < "$TEST_ROOT/tmp.nar" | grepQuiet 'destination path is empty'
@@ -88,7 +100,7 @@ rm -rf "$TEST_ROOT/out"
 
 # Trailing `/.` — same baseline as above (currently fails).
 rm -rf "$TEST_ROOT/out"
-expectStderr 1 nix-store --restore "$TEST_ROOT/out/." < "$TEST_ROOT/tmp.nar" | grepQuiet "filename cannot be '\.'"
+expectStderr 1 nix-store --restore "$TEST_ROOT/out/." < "$TEST_ROOT/tmp.nar" | grepQuiet "invalid filename: cannot be '\.'"
 
 # Check whether restoring and dumping a NAR that contains case
 # collisions is round-tripping, even on a case-insensitive system.
@@ -117,7 +129,7 @@ expectStderr 1 nix-store "${opts[@]}" --dump "$TEST_ROOT/case" > /dev/null
 
 # Trailing `/.` — same baseline as above (currently fails).
 rm -rf "$TEST_ROOT/case"
-expectStderr 1 nix-store "${opts[@]}" --restore "$TEST_ROOT/case/." < case.nar | grepQuiet "filename cannot be '\.'"
+expectStderr 1 nix-store "${opts[@]}" --restore "$TEST_ROOT/case/." < case.nar | grepQuiet "invalid filename: cannot be '\.'"
 
 # Detect NARs that have a directory entry that after case-hacking
 # collides with another entry (e.g. a directory containing 'Test',

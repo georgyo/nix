@@ -62,6 +62,8 @@
 
 #include "nix/util/strings.hh"
 
+#include <iostream>
+
 namespace nix {
 
 #ifndef _WIN32
@@ -428,8 +430,6 @@ static void terminateHandler()
 
 void mainWrapped(int argc, char ** argv)
 {
-    savedArgv = argv;
-
     /* The chroot helper needs to be run before any threads have been
        started (including Sentry's worker thread). */
 #ifndef _WIN32

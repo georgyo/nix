@@ -1,11 +1,12 @@
 #include "nix/store/derivations.hh"
-#include "nix/store/derivation-options.hh"
+#include "nix/store/derivation/options.hh"
 #include "nix/store/derivation/aterm.hh"
 #include "nix/store/derivation/masked.hh"
 #include "nix/store/downstream-placeholder.hh"
 #include "nix/store/store-api.hh"
 #include "nix/util/types.hh"
 #include "nix/util/util.hh"
+#include "nix/util/logging.hh"
 #include "nix/store/common-protocol.hh"
 #include "nix/store/common-protocol-impl.hh"
 #include "nix/util/strings-inline.hh"
@@ -160,8 +161,7 @@ StorePath Store::writeDerivation(
     return asyncPathWriter.addPath(std::move(contents), std::move(suffix), std::move(references), repair, provenance);
 }
 
-// FIXME: remove
-bool isDerivation(std::string_view fileName)
+bool isDerivationFileName(std::string_view fileName)
 {
     return hasSuffix(fileName, drvExtension);
 }
@@ -428,11 +428,11 @@ static void processDerivationOutputPaths(
     bool rpcOutputs = [&] {
         auto * parsed = get(drv.structuredAttrs);
         if constexpr (std::is_same_v<std::decay_t<decltype(drv.inputs)>, std::set<SingleDerivedPath>>)
-            return derivationOptionsFromStructuredAttrs(store, drv.inputs, drv.env, parsed, /*shouldWarn=*/false)
+            return optionsFromStructuredAttrs(store, drv.inputs, drv.env, parsed, /*shouldWarn=*/false)
                        .requiredSystemFeatures.count(std::string{drvFeatureBuilderRpcV0})
                    != 0;
         else
-            return derivationOptionsFromStructuredAttrs(store, drv.env, parsed, /*shouldWarn=*/false)
+            return optionsFromStructuredAttrs(store, drv.env, parsed, /*shouldWarn=*/false)
                        .requiredSystemFeatures.count(std::string{drvFeatureBuilderRpcV0})
                    != 0;
     }();

@@ -10,25 +10,10 @@
 
 namespace nix::fetchers {
 
-std::shared_ptr<Registry> Registry::read(const Settings & settings, const SourcePath & path, RegistryType type)
+static ref<Registry>
+readRegistry(const Settings & settings, std::string_view whence, std::string_view jsonStr, Registry::RegistryType type)
 {
-    debug("reading registry '%s'", path);
-
-    if (!path.pathExists())
-        return std::make_shared<Registry>(type);
-
-    try {
-        return read(settings, path.to_string(), path.readFile(), type);
-    } catch (Error & e) {
-        warn("cannot read flake registry '%s': %s", path, e.what());
-        return std::make_shared<Registry>(type);
-    }
-}
-
-std::shared_ptr<Registry>
-Registry::read(const Settings & settings, std::string_view whence, std::string_view jsonStr, RegistryType type)
-{
-    auto registry = std::make_shared<Registry>(type);
+    auto registry = make_ref<Registry>(type);
 
     try {
         auto json = nlohmann::json::parse(jsonStr);
@@ -42,12 +27,12 @@ Registry::read(const Settings & settings, std::string_view whence, std::string_v
                 if (auto nh = toAttrs.extract("dir"))
                     extraAttrs.insert(std::move(nh));
                 auto exact = i.find("exact");
-                registry->entries.push_back(
-                    Entry{
-                        .from = Input::fromAttrs(jsonToAttrs(i["from"])),
-                        .to = Input::fromAttrs(std::move(toAttrs)),
-                        .extraAttrs = extraAttrs,
-                        .exact = exact != i.end() && exact.value()});
+                registry->entries.push_back({
+                    .from = Input::fromAttrs(jsonToAttrs(i["from"])),
+                    .to = Input::fromAttrs(std::move(toAttrs)),
+                    .extraAttrs = extraAttrs,
+                    .exact = exact != i.end() && exact.value(),
+                });
             }
         }
 
@@ -59,6 +44,23 @@ Registry::read(const Settings & settings, std::string_view whence, std::string_v
     }
 
     return registry;
+}
+
+static ref<Registry> readRegistry(const Settings & settings, const SourcePath & path, Registry::RegistryType type)
+{
+    debug("reading registry '%s'", path);
+
+    try {
+        /* Checked inside the `try`, as for a host file this is where any
+           error opening it first shows up. */
+        if (!path.pathExists())
+            return make_ref<Registry>(type);
+
+        return readRegistry(settings, path.to_string(), path.readFile(), type);
+    } catch (Error & e) {
+        warn("cannot read flake registry '%s': %s", path, e.what());
+        return make_ref<Registry>(type);
+    }
 }
 
 void Registry::write(const std::filesystem::path & path)
@@ -100,12 +102,12 @@ static std::filesystem::path getSystemRegistryPath()
     return nixConfDir() / "registry.json";
 }
 
-static std::shared_ptr<Registry> getSystemRegistry(const Settings & settings)
+static ref<Registry> getSystemRegistry(const Settings & settings)
 {
-    static auto systemRegistry = Registry::read(
-        settings,
-        SourcePath{getFSSourceAccessor(), CanonPath{getSystemRegistryPath().string()}}.resolveSymlinks(),
-        Registry::System);
+    /* Registries are often symlinks into the store, which
+       `selfContainedHostFileOrError` follows. */
+    static auto systemRegistry =
+        readRegistry(settings, selfContainedHostFileOrError(getSystemRegistryPath()), Registry::System);
     return systemRegistry;
 }
 
@@ -114,25 +116,22 @@ std::filesystem::path getUserRegistryPath()
     return getConfigDir() / "registry.json";
 }
 
-std::shared_ptr<Registry> getUserRegistry(const Settings & settings)
+ref<Registry> getUserRegistry(const Settings & settings)
 {
-    static auto userRegistry = Registry::read(
-        settings,
-        SourcePath{getFSSourceAccessor(), CanonPath{getUserRegistryPath().string()}}.resolveSymlinks(),
-        Registry::User);
+    static auto userRegistry =
+        readRegistry(settings, selfContainedHostFileOrError(getUserRegistryPath()), Registry::User);
     return userRegistry;
 }
 
-std::shared_ptr<Registry> getCustomRegistry(const Settings & settings, const std::filesystem::path & p)
+ref<Registry> getCustomRegistry(const Settings & settings, const std::filesystem::path & p)
 {
-    static auto customRegistry = Registry::read(
-        settings, SourcePath{getFSSourceAccessor(), CanonPath{p.string()}}.resolveSymlinks(), Registry::Custom);
+    static auto customRegistry = readRegistry(settings, selfContainedHostFileOrError(p), Registry::Custom);
     return customRegistry;
 }
 
-std::shared_ptr<Registry> getFlagRegistry()
+ref<Registry> getFlagRegistry()
 {
-    static auto flagRegistry = std::make_shared<Registry>(Registry::Flag);
+    static auto flagRegistry = make_ref<Registry>(Registry::Flag);
     return flagRegistry;
 }
 
@@ -141,16 +140,16 @@ void overrideRegistry(const Input & from, const Input & to, const Attrs & extraA
     getFlagRegistry()->add(from, to, extraAttrs);
 }
 
-static std::shared_ptr<Registry> getGlobalRegistry(const Settings & settings, Store & store)
+static ref<Registry> getGlobalRegistry(const Settings & settings, Store & store)
 {
     static auto reg = [&]() {
         try {
             auto path = settings.flakeRegistry.get();
             if (path == "") {
-                return std::make_shared<Registry>(Registry::Global); // empty registry
+                return make_ref<Registry>(Registry::Global); // empty registry
             }
 
-            return Registry::read(
+            return readRegistry(
                 settings,
                 [&] -> SourcePath {
                     std::filesystem::path fsPath{path};
@@ -160,7 +159,7 @@ static std::shared_ptr<Registry> getGlobalRegistry(const Settings & settings, St
                             store2->addPermRoot(storePath, (getCacheDir() / "flake-registry.json").string());
                         return {store.requireStoreObjectAccessor(storePath)};
                     } else {
-                        return SourcePath{getFSSourceAccessor(), CanonPath{fsPath.string()}}.resolveSymlinks();
+                        return selfContainedHostFileOrError(fsPath);
                     }
                 }(),
                 Registry::Global);
@@ -170,7 +169,7 @@ static std::shared_ptr<Registry> getGlobalRegistry(const Settings & settings, St
                 settings.flakeRegistry.get(),
                 e.info().msg);
             // Use builtin registry as fallback
-            return Registry::read(
+            return readRegistry(
                 settings,
                 "builtin flake registry",
 #include "builtin-flake-registry.json.gen.hh"

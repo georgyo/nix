@@ -30,10 +30,6 @@
 #include <concepts>
 #include <type_traits>
 
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <fcntl.h>
-
 namespace nix {
 
 enum class Verbosity : unsigned {
@@ -372,7 +368,7 @@ int handleExceptions(const std::string & programName, fun<void()> body);
    optimisations. */
 #  define nixUnreachableWhenHardened ::nix::unreachable
 #else
-#  define nixUnreachableWhenHardened std::unreachable
+#  define nixUnreachableWhenHardened std::unreachable // NOLINT(bugprone-unsafe-functions)
 #endif
 
 } // namespace nix

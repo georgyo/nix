@@ -1,5 +1,6 @@
 #include "nix/store/store-registration.hh"
 #include "nix/util/archive.hh"
+#include "nix/util/logging.hh"
 #include "nix/util/callback.hh"
 #include "nix/util/memory-source-accessor.hh"
 #include "nix/util/json-utils.hh"
@@ -80,8 +81,7 @@ class WholeStoreViewAccessor : public SourceAccessor
 public:
     WholeStoreViewAccessor()
     {
-        MemorySink sink{rootPathAccessor};
-        sink.createDirectory(CanonPath::root);
+        rootPathAccessor.addDirectory(CanonPath::root);
     }
 
     void addObject(std::string_view baseName, ref<MemorySourceAccessor> accessor)
@@ -255,7 +255,7 @@ public:
         RepairFlag repair,
         std::shared_ptr<const Provenance> provenance) override
     {
-        if (isDerivation(name))
+        if (isDerivationFileName(name))
             throw Error("Do not insert derivation into dummy store with `addToStoreFromDump`");
 
         if (config->readOnly)
@@ -269,18 +269,7 @@ public:
         {
             MemorySink tempSink{*temp};
 
-            // TODO factor this out into `restorePath`, same todo on it.
-            switch (dumpMethod) {
-            case FileSerialisationMethod::NixArchive:
-                parseDump(tempSink, source);
-                break;
-            case FileSerialisationMethod::Flat: {
-                // Replace root dir with file so next part succeeds.
-                temp->root = MemorySourceAccessor::File::Regular{};
-                tempSink.createRegularFile(CanonPath::root, [&](auto & sink) { source.drainInto(sink); });
-                break;
-            }
-            }
+            restorePath(tempSink, source, dumpMethod);
         }
 
         auto hash = hashPath({temp, CanonPath::root}, hashMethod.getFileIngestionMethod(), hashAlgo).first;

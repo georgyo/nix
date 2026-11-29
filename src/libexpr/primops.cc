@@ -298,7 +298,7 @@ static void import(EvalState & state, Value & vPath, Value * vScope, Value & v)
     auto isValidDerivationInStore = [&]() -> std::optional<StorePath> {
         /* Check the extension first, since `isStorePath()` is
            relatively expensive if it fails. */
-        if (!isDerivation(path2) || !state.store->isStorePath(path2))
+        if (!isDerivationFileName(path2) || !state.store->isStorePath(path2))
             return std::nullopt;
         auto storePath = state.store->parseStorePath(path2);
         state.waitForPath(storePath);
@@ -740,9 +740,8 @@ struct CompareValues
                         ValuePrinter(state, *v1, errorPrintOptions),
                         ValuePrinter(state, *v2, errorPrintOptions))
                     .debugThrow();
-// Allow selecting a subset of enum values
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wswitch-enum"
+
+            NIX_INCOMPLETE_SWITCH_BEGIN
             switch (v1->type()) {
             case nInt:
                 return v1->integer() < v2->integer();
@@ -775,8 +774,8 @@ struct CompareValues
                         ValuePrinter(state, *v1, errorPrintOptions),
                         ValuePrinter(state, *v2, errorPrintOptions))
                     .debugThrow();
-#pragma GCC diagnostic pop
             }
+            NIX_INCOMPLETE_SWITCH_END
         } catch (Error & e) {
             if (!errorCtx.empty())
                 e.addTrace(nullptr, errorCtx);
@@ -1497,21 +1496,12 @@ prim_derivationStrictGeneric(EvalState & state, CallSite callSite, Value * const
     try {
         derivationStrictInternal(state, drvName, attrs, v, state.evalContext.provenance, acceptMeta);
     } catch (Error & e) {
-        Pos pos = state.positions[nameAttr->pos];
-        /*
-         * Here we call addTrace in a slightly unusual way:
+        /* No position information because in all cases it's useless.
+         * In nixpkgs pretty much all positions point to make-derivation.nix or
+         * other shared helpers that define the name attribute. drvName itself should
+         * be sufficient together with ambient source locations in the trace.
          *
-         * 1. We print the location as a string (instead of passing it via the
-         * first argument to addTrace) to avoid a code snippet being printed.
-         * While the location of the name attribute is a good hint, the exact
-         * code there is irrelevant.
-         *
-         * Please keep in mind that error reporting is done on a best-effort
-         * basis in nix. There is no single accurate location for a derivation,
-         * as it often results from the composition of several functions
-         * (derivationStrict, derivation, mkDerivation, mkPythonModule, etc.)
-         *
-         * 2. We use TracePrint::Always so that users who have not enabled
+         * We use TracePrint::Always so that users who have not enabled
          * --show-trace will still get a full trace of the derivation
          * dependency chain that led to an evaluation error. The user may be
          * interested in the last item in the chain (the derivation with an
@@ -1521,14 +1511,7 @@ prim_derivationStrictGeneric(EvalState & state, CallSite callSite, Value * const
          * because they don't need the corresponding functionality), so
          * displaying the entire chain is worth the space.
          */
-        e.addTrace(
-            nullptr,
-            HintFmt(
-                "while evaluating derivation '%s'\n"
-                "  whose name attribute is located at %s",
-                drvName,
-                pos),
-            TracePrint::Always);
+        e.addTrace(nullptr, HintFmt("while evaluating derivation '%s'", drvName), TracePrint::Always);
         throw;
     }
 }
@@ -1580,7 +1563,7 @@ static void derivationStrictInternal(
 
     /* Check whether attributes should be passed as a JSON file. */
     using nlohmann::json;
-    std::optional<StructuredAttrs> jsonObject;
+    std::optional<derivation::StructuredAttrs> jsonObject;
     auto pos = v.determinePos(noPos);
     auto attr = attrs->get(state.s.structuredAttrs);
     if (attr
@@ -1589,7 +1572,7 @@ static void derivationStrictInternal(
             pos,
             "while evaluating the `__structuredAttrs` "
             "attribute passed to builtins.derivationStrict"))
-        jsonObject = StructuredAttrs{};
+        jsonObject = derivation::StructuredAttrs{};
 
     /* Check whether null attributes should be ignored. */
     bool ignoreNulls = false;
@@ -1805,7 +1788,7 @@ static void derivationStrictInternal(
                     if (i->name == state.s.json) {
                         warnAttr(HintFmt(
                             "setting structured attributes via '__json' is deprecated, and may be disallowed in future versions of Nix. Set '__structuredAttrs = true' instead."));
-                        drv.structuredAttrs = StructuredAttrs::parse(s);
+                        drv.structuredAttrs = derivation::StructuredAttrs::parse(s);
                     } else {
                         drv.env.emplace(key, s);
                         switch (i->name.getId()) {
@@ -1933,7 +1916,7 @@ static void derivationStrictInternal(
         state.error<EvalError>("required attribute 'system' missing").atPos(v).debugThrow();
 
     /* Check whether the derivation name is valid. */
-    if (isDerivation(drvName)
+    if (isDerivationFileName(drvName)
         && !(
             ingestionMethod == ContentAddressMethod::Raw::Text && outputs.size() == 1 && *(outputs.begin()) == "out")) {
         state
@@ -2585,8 +2568,7 @@ static const Value & fileTypeToString(EvalState & state, SourceAccessor::Type ty
         return res;
     }();
 
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wswitch-enum"
+    NIX_INCOMPLETE_SWITCH_BEGIN
     using enum SourceAccessor::Type;
     switch (type) {
     case tRegular:
@@ -2598,6 +2580,7 @@ static const Value & fileTypeToString(EvalState & state, SourceAccessor::Type ty
     default:
         return stringValues.unknown;
     }
+    NIX_INCOMPLETE_SWITCH_END
 }
 
 static void prim_readFileType(EvalState & state, CallSite callSite, Value * const * args, Value & v)
@@ -2636,7 +2619,7 @@ static void prim_readDir(EvalState & state, CallSite callSite, Value * const * a
 
     for (auto & [name, type] : entries) {
         if (!type) {
-            auto & attr = attrs.alloc(name);
+            auto & attr = attrs.alloc(name.str());
             // Some filesystems or operating systems may not be able to return
             // detailed node info quickly in this case we produce a thunk to
             // query the file type lazily.
@@ -2650,7 +2633,7 @@ static void prim_readDir(EvalState & state, CallSite callSite, Value * const * a
             // Here we just stringize the directory entry type.
             // N.B. const_cast here is ok, because these values will never be modified, since
             // only thunks are mutable - other types do not change once constructed.
-            attrs.insert(state.symbols.create(name), const_cast<Value *>(&fileTypeToString(state, *type)));
+            attrs.insert(state.symbols.create(name.str()), const_cast<Value *>(&fileTypeToString(state, *type)));
         }
     }
 
@@ -3345,10 +3328,10 @@ static RegisterPrimOp primop_attrValues({
 /* Dynamic version of the `.' operator. */
 void prim_getAttr(EvalState & state, CallSite callSite, Value * const * args, Value & v)
 {
-    auto attr =
-        state.forceStringNoCtx(*args[0], noPos, "while evaluating the first argument passed to builtins.getAttr");
+    state.forceStringNoCtx(*args[0], noPos, "while evaluating the first argument passed to builtins.getAttr");
     state.forceAttrs(*args[1], noPos, "while evaluating the second argument passed to builtins.getAttr");
-    auto i = state.getAttr(state.symbols.create(attr), args[1]->attrs(), "in the attribute set under consideration");
+    auto i =
+        state.getAttr(state.symbols.create(*args[0]), args[1]->attrs(), "in the attribute set under consideration");
     // !!! add to stack trace?
     if (state.countCalls && i->pos)
         state.incrAttrSelect(i->pos);
@@ -3373,10 +3356,9 @@ static RegisterPrimOp primop_getAttr({
 /* Return position information of the specified attribute. */
 static void prim_unsafeGetAttrPos(EvalState & state, CallSite callSite, Value * const * args, Value & v)
 {
-    auto attr = state.forceStringNoCtx(
-        *args[0], noPos, "while evaluating the first argument passed to builtins.unsafeGetAttrPos");
+    state.forceStringNoCtx(*args[0], noPos, "while evaluating the first argument passed to builtins.unsafeGetAttrPos");
     state.forceAttrs(*args[1], noPos, "while evaluating the second argument passed to builtins.unsafeGetAttrPos");
-    auto i = args[1]->attrs()->get(state.symbols.create(attr));
+    auto i = args[1]->attrs()->get(state.symbols.create(*args[0]));
     if (!i)
         v.mkNull();
     else
@@ -3444,10 +3426,9 @@ void makePositionThunks(EvalState & state, const PosIdx pos, Value & line, Value
 /* Dynamic version of the `?' operator. */
 static void prim_hasAttr(EvalState & state, CallSite callSite, Value * const * args, Value & v)
 {
-    auto attr =
-        state.forceStringNoCtx(*args[0], noPos, "while evaluating the first argument passed to builtins.hasAttr");
+    state.forceStringNoCtx(*args[0], noPos, "while evaluating the first argument passed to builtins.hasAttr");
     state.forceAttrs(*args[1], noPos, "while evaluating the second argument passed to builtins.hasAttr");
-    v.mkBool(args[1]->attrs()->get(state.symbols.create(attr)));
+    v.mkBool(args[1]->attrs()->get(state.symbols.create(*args[0])));
 }
 
 static RegisterPrimOp primop_hasAttr({
@@ -3495,7 +3476,7 @@ static void prim_removeAttrs(EvalState & state, CallSite callSite, Value * const
     for (auto elem : args[1]->listView()) {
         state.forceStringNoCtx(
             *elem, noPos, "while evaluating the values of the second argument passed to builtins.removeAttrs");
-        names.emplace_back(state.symbols.create(elem->string_view()), nullptr);
+        names.emplace_back(state.symbols.create(*elem), nullptr);
     }
     std::sort(names.begin(), names.end());
 
@@ -3546,11 +3527,11 @@ static void prim_listToAttrs(EvalState & state, CallSite callSite, Value * const
 
         auto j = state.getAttr(state.s.name, v2->attrs(), "in a {name=...; value=...;} pair");
 
-        auto name = state.forceStringNoCtx(
+        state.forceStringNoCtx(
             *j->value,
             j->pos,
             "while evaluating the `name` attribute of an element of the list passed to builtins.listToAttrs");
-        auto sym = state.symbols.create(name);
+        auto sym = state.symbols.create(*j->value);
 
         // (ab)use Attr to store a Value * * instead of a Value *, so that we can stabilize the sort using the Value * *
         bindings[n] = Attr(sym, std::bit_cast<Value *>(&v2));
@@ -3694,8 +3675,8 @@ static RegisterPrimOp primop_intersectAttrs({
 
 static void prim_catAttrs(EvalState & state, CallSite callSite, Value * const * args, Value & v)
 {
-    auto attrName = state.symbols.create(
-        state.forceStringNoCtx(*args[0], noPos, "while evaluating the first argument passed to builtins.catAttrs"));
+    state.forceStringNoCtx(*args[0], noPos, "while evaluating the first argument passed to builtins.catAttrs");
+    auto attrName = state.symbols.create(*args[0]);
     state.forceList(*args[1], noPos, "while evaluating the second argument passed to builtins.catAttrs");
 
     SmallValueVector<nonRecursiveStackReservation> res(args[1]->listSize());
@@ -4588,9 +4569,9 @@ static void prim_groupBy(EvalState & state, CallSite callSite, Value * const * a
     for (auto vElem : listItems) {
         Value res;
         state.callFunction(*args[0], *vElem, res, noPos);
-        auto name = state.forceStringNoCtx(
+        state.forceStringNoCtx(
             res, noPos, "while evaluating the return value of the grouping function passed to builtins.groupBy");
-        items.push_back({state.symbols.create(name), vElem});
+        items.push_back({state.symbols.create(res), vElem});
     }
 
     auto attrs2 = state.buildBindings(sortByName(items));

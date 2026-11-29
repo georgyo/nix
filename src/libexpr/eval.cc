@@ -30,7 +30,7 @@
 #include "nix/store/async-path-writer.hh"
 #include "nix/expr/parallel-eval.hh"
 
-#include "parser-tab.hh"
+#include "parser/parser.hh"
 
 #include <algorithm>
 #include <cstddef>
@@ -94,7 +94,8 @@ static const char * makeImmutableString(std::string_view s)
 
 StringData & StringData::alloc(EvalMemory & mem, size_t size)
 {
-    void * t = mem.allocBytes<char, sizeof(StringData) + 1>(size);
+    /* String contents never contain pointers, so the GC need not scan them. */
+    void * t = mem.allocBytesAtomic<char, sizeof(StringData) + 1>(size);
     auto res = new (t) StringData(size);
     return *res;
 }
@@ -174,9 +175,7 @@ std::string_view showType(ValueType type, bool withArticle)
 
 std::string showType(const Value & v)
 {
-// Allow selecting a subset of enum values
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wswitch-enum"
+    NIX_INCOMPLETE_SWITCH_BEGIN
     switch (v.getInternalType()) {
     case tString:
         return v.context() ? "a string with context" : "a string";
@@ -193,14 +192,12 @@ std::string showType(const Value & v)
     default:
         return std::string(showType(v.type()));
     }
-#pragma GCC diagnostic pop
+    NIX_INCOMPLETE_SWITCH_END
 }
 
 PosIdx Value::determinePos(const PosIdx pos) const
 {
-// Allow selecting a subset of enum values
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wswitch-enum"
+    NIX_INCOMPLETE_SWITCH_BEGIN
     switch (getInternalType()) {
     case tAttrs:
         return attrs()->pos;
@@ -214,7 +211,7 @@ PosIdx Value::determinePos(const PosIdx pos) const
     default:
         return pos;
     }
-#pragma GCC diagnostic pop
+    NIX_INCOMPLETE_SWITCH_END
 }
 
 template<>
@@ -258,7 +255,7 @@ static Symbol getName(const AttrName & name, EvalState & state, Env & env)
         Value nameValue;
         name.expr->eval(state, env, nameValue);
         state.forceStringNoCtx(nameValue, name.expr->getPos(), "while evaluating an attribute name");
-        return state.symbols.create(nameValue.string_view());
+        return state.symbols.create(nameValue);
     }
 }
 
@@ -297,7 +294,7 @@ EvalState::EvalState(
     , symbols(StaticEvalSymbols::staticSymbolTable())
     , repair(NoRepair)
     , storeFS(makeMountedSourceAccessor({
-          {CanonPath::root, makeEmptySourceAccessor()},
+          {CanonPath::root, makeEmptyDirectorySourceAccessor()},
           /* In the pure eval case, we can simply require
              valid paths. However, in the *impure* eval
              case this gets in the way of the union
@@ -327,11 +324,26 @@ EvalState::EvalState(
            underlying directory available. This is necessary for
            instance if we're evaluating a file from the physical
            /nix/store while using a chroot store, and also for lazy
-           mounted fetchTree. */
-        auto accessor = settings.pureEval
-                            ? storeFS.cast<SourceAccessor>()
-                            : makeUnionSourceAccessor({getFSSourceAccessor(), storeFS}, storeFS.cast<SourceAccessor>());
+           mounted fetchTree.
 
+           This is the only place where we should allow ourselves to
+           read arbitrarily within the host file system (or drive, on
+           Windows). Anything else should use `makeFSSourceAccessor` for
+           just what it needs to read. */
+        std::filesystem::path hostRoot =
+#ifdef _WIN32
+            /* `/` is not absolute on Windows, which has a root per drive.
+               Use the current drive's, which is what a path without a drive,
+               like `/foo`, refers to anyway. */
+            std::filesystem::current_path().root_path()
+#else
+            "/"
+#endif
+            ;
+        auto accessor =
+            settings.pureEval
+                ? storeFS.cast<SourceAccessor>()
+                : makeUnionSourceAccessor({makeFSSourceAccessor(hostRoot), storeFS}, storeFS.cast<SourceAccessor>());
         /* Cache positive lstat/readlink results to speed up resolveSymlinks. */
         accessor = makeCachingSourceAccessor(accessor);
 
@@ -348,16 +360,24 @@ EvalState::EvalState(
     }())
     , corepkgsFS(make_ref<MemorySourceAccessor>())
     , internalFS(make_ref<MemorySourceAccessor>())
-    , derivationInternal{internalFS->addFile(
-          CanonPath("derivation-internal.nix"),
-          {
+    , derivationInternal{[&] {
+        CanonPath path{"derivation-internal.nix"};
+        internalFS->addFile(
+            path,
+            {
 #embed "primops/derivation.nix"
-          })}
-    , importedDrvToDerivation{internalFS->addFile(
-          CanonPath("imported-drv-to-derivation.nix"),
-          {
+            });
+        return SourcePath{internalFS, std::move(path)};
+    }()}
+    , importedDrvToDerivation{[&] {
+        CanonPath path{"imported-drv-to-derivation.nix"};
+        internalFS->addFile(
+            path,
+            {
 #embed "imported-drv-to-derivation.nix"
-          })}
+            });
+        return SourcePath{internalFS, std::move(path)};
+    }()}
     , store(store)
     , buildStore(buildStore ? buildStore : store)
     , inputCache(fetchers::InputCache::create())
@@ -382,7 +402,12 @@ EvalState::EvalState(
     , attrSelects(make_ref<decltype(attrSelects)::element_type>())
     , executor{make_ref<Executor>(settings)}
 {
-#ifndef _WIN32
+    /* On darwin, we increase the primary thread's stack size via a linker option.
+       Note that this helps us in using posix_spawn for spawning processes since we don't have
+       to do non-standard housekeeping in the child to restore the rlimit.
+       Ideally we'd just run evaluation on a separate thread whose stack size we control fully. */
+
+#if !(defined(__APPLE__) || defined(_WIN32))
     static std::once_flag stackSizeBumped;
     std::call_once(stackSizeBumped, []() {
         // Increase the default stack size for the evaluator and for
@@ -1451,7 +1476,7 @@ void ExprAttrs::eval(EvalState & state, Env & env, Value & v)
         if (nameVal.type() == nNull)
             continue;
         state.forceStringNoCtx(nameVal, i.pos, "while evaluating the name of a dynamic attribute");
-        auto nameSym = state.symbols.create(nameVal.string_view());
+        auto nameSym = state.symbols.create(nameVal);
         if (sort)
             // FIXME: inefficient
             bindings.bindings->sort();
@@ -2784,7 +2809,8 @@ BackedStringView EvalState::coerceToString(
                    which peel path (`__toString` or `outPath`) got us
                    here. */
                 return coerceToString(
-                    pos, *peeled, context, errorCtx, coerceMore, copyToStore, /*canonicalizePath=*/true);
+                           pos, *peeled, context, errorCtx, coerceMore, copyToStore, /*canonicalizePath=*/true)
+                    .toOwned();
             });
     }
 
@@ -2814,7 +2840,7 @@ BackedStringView EvalState::coerceToString(
 
 StorePath EvalState::copyPathToStore(NixStringContext & context, const SourcePath & path, PosIdx pos)
 {
-    if (nix::isDerivation(path.path.abs()))
+    if (isDerivationFileName(path.path.abs()))
         error<EvalError>("file names are not allowed to end in '%1%'", drvExtension).debugThrow();
 
     auto dstPath = fetchToStore(
@@ -3429,7 +3455,7 @@ SourcePath resolveExprPath(SourcePath path, bool addDefaultNix)
 
     /* If `path' refers to a directory, append `/default.nix'. */
     if (addDefaultNix && path.resolveSymlinks().lstat().type == SourceAccessor::tDirectory)
-        return path / "default.nix";
+        return path / "default.nix"_filename;
 
     return path;
 }
@@ -3442,8 +3468,6 @@ Expr * EvalState::parseExprFromFile(const SourcePath & path)
 Expr * EvalState::parseExprFromFile(const SourcePath & path, const std::shared_ptr<StaticEnv> & staticEnv)
 {
     auto buffer = path.resolveSymlinks().readFile();
-    // readFile hopefully have left some extra space for terminators
-    buffer.append("\0\0", 2);
     return parse(buffer.data(), buffer.size(), Pos::Origin(path), path.parent(), staticEnv);
 }
 
@@ -3454,7 +3478,6 @@ Expr * EvalState::parseExprFromString(
     // into their respective Pos::Origin until the parser stops overwriting its input
     // data.
     auto s = make_ref<std::string>(s_);
-    s_.append("\0\0", 2);
     return parse(s_.data(), s_.size(), Pos::String{.source = s}, basePath, staticEnv);
 }
 
@@ -3473,8 +3496,6 @@ ExprAttrs * EvalState::parseReplBindings(
     std::string s_, std::string errorSource, const SourcePath & basePath, const std::shared_ptr<StaticEnv> & staticEnv)
 {
     auto s = make_ref<std::string>(std::move(errorSource));
-    // flex requires two NUL terminators for yy_scan_buffer
-    s_.append("\0\0", 2);
     return parseReplBindings(s_.data(), s_.size(), Pos::String{.source = s}, basePath, staticEnv);
 }
 
@@ -3485,8 +3506,6 @@ Expr * EvalState::parseStdin()
     // input data.
     // Activity act(*logger, lvlTalkative, "parsing standard input");
     auto buffer = drainFD(0);
-    // drainFD should have left some extra space for terminators
-    buffer.append("\0\0", 2);
     auto s = make_ref<std::string>(buffer);
     return parse(buffer.data(), buffer.size(), Pos::Stdin{.source = s}, rootPath("."), staticBaseEnv);
 }
@@ -3696,17 +3715,14 @@ std::ostream & operator<<(std::ostream & str, const ExternalValueBase & v)
     return v.print(str);
 }
 
-void forceNoNullByte(std::string_view s, std::function<Pos()> pos)
+void throwNullByteError(std::string_view s, const PosTable * positions, PosIdx pos)
 {
-    if (s.find('\0') != s.npos) {
-        using namespace std::string_view_literals;
-        auto str = replaceStrings(std::string(s), "\0"sv, "␀"sv);
-        Error error("input string '%s' cannot be represented as Nix string because it contains null bytes", str);
-        if (pos) {
-            error.atPos(pos());
-        }
-        throw std::move(error);
-    }
+    using namespace std::string_view_literals;
+    auto str = replaceStrings(std::string(s), "\0"sv, "␀"sv);
+    Error error("input string '%s' cannot be represented as Nix string because it contains null bytes", str);
+    if (positions)
+        error.atPos((*positions)[pos]);
+    throw std::move(error);
 }
 
 void EvalState::waitForPath(const StorePath & path)

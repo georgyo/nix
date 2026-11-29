@@ -139,11 +139,26 @@ static std::expected<void, BadStorePathReason> validateBaseName(std::string_view
     unreachable();
 }
 
-StorePath::StorePath(std::string_view _baseName)
-    : baseName(_baseName)
+/**
+ * A checked store path base name is always a valid `Filename`: it
+ * starts with the hash part, so it is not empty, `.` or `..`, and the
+ * characters allowed in it don't include `/` or NUL.
+ */
+static Filename checkedStorePathBaseName(std::string baseName)
+{
+    return Filename::fromStringUnchecked(std::move(baseName));
+}
+
+static Filename checkStorePathBaseName(std::string_view baseName)
 {
     if (auto res = validateBaseName(baseName); !res)
         throwBadBaseName(res.error(), baseName);
+    return checkedStorePathBaseName(std::string{baseName});
+}
+
+StorePath::StorePath(std::string_view _baseName)
+    : baseName(checkStorePathBaseName(_baseName))
+{
 }
 
 std::expected<StorePath, BadStorePathReason> StorePath::parse(std::string_view baseName)
@@ -153,11 +168,17 @@ std::expected<StorePath, BadStorePathReason> StorePath::parse(std::string_view b
     return StorePath(baseName, Unchecked{});
 }
 
-StorePath::StorePath(const Hash & hash, std::string_view _name)
-    : baseName((hash.to_string(HashFormat::Nix32, false) + "-").append(std::string(_name)))
+static Filename checkStorePathBaseName(const Hash & hash, std::string_view name)
 {
-    if (auto res = validateStorePathName(name()); !res)
-        throwBadPathName(res.error(), baseName, name());
+    auto baseName = (hash.to_string(HashFormat::Nix32, false) + "-").append(std::string(name));
+    if (auto res = validateStorePathName(name); !res)
+        throwBadPathName(res.error(), baseName, name);
+    return checkedStorePathBaseName(std::move(baseName));
+}
+
+StorePath::StorePath(const Hash & hash, std::string_view _name)
+    : baseName(checkStorePathBaseName(hash, _name))
+{
 }
 
 bool StorePath::isDerivation() const noexcept

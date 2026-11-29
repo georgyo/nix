@@ -92,9 +92,15 @@ rec {
     nixpkgsLibTests = hydraJobs.tests.nixpkgsLibTests.${system};
     nixpkgsLibTestsLazy = hydraJobs.tests.nixpkgsLibTestsLazy.${system};
     filetransfer-retry-backoff = hydraJobs.tests.filetransfer-retry-backoff.${system};
-    rl-next = pkgs.buildPackages.runCommand "test-rl-next-release-notes" { } ''
-      LANG=C.UTF-8 ${pkgs.changelog-d}/bin/changelog-d ${../../../doc/manual/rl-next} >$out
-    '';
+    rl-next =
+      pkgs.buildPackages.runCommand "test-rl-next-release-notes"
+        {
+          __structuredAttrs = true;
+          strictDeps = true;
+        }
+        ''
+          LANG=C.UTF-8 ${pkgs.changelog-d}/bin/changelog-d ${../../../doc/manual/rl-next} >$out
+        '';
     repl-completion = pkgs.callPackage ../../../tests/repl-completion.nix { inherit (packages') nix; };
 
     lazyTrees = nixComponents.nix-functional-tests.override {
@@ -254,6 +260,7 @@ rec {
         pkgs.runCommand "merged-profdata"
           {
             __structuredAttrs = true;
+            strictDeps = true;
             nativeBuildInputs = [ pkgs.llvmPackages.libllvm ];
             inherit coverageProfiles;
           }
@@ -276,6 +283,7 @@ rec {
               pkgs.jq
             ];
             __structuredAttrs = true;
+            strictDeps = true;
             nixComponents = nixComponentDrvs;
           }
           ''

@@ -549,7 +549,7 @@ struct TarballCacheAccessor : SourceAccessor
         DirEntries res;
         for (auto & [name, entry] : *dir)
             res.emplace(
-                name,
+                Filename::fromStringAsserting(name),
                 entry.mode == git::Mode::Directory ? tDirectory
                 : entry.mode == git::Mode::Symlink ? tSymlink
                                                    : tRegular);
@@ -705,7 +705,7 @@ struct TarballCacheSink : merkle::TarAdapter
         /* The tree encoding stores name lengths in 16 bits. This also covers the parent directories created
            implicitly below. */
         for (auto & name : path)
-            if (name.size() > std::numeric_limits<uint16_t>::max())
+            if (name.str().size() > std::numeric_limits<uint16_t>::max())
                 throw Error("file name '%s' is too long for the tarball cache", path);
 
         Directory * cur = &state.root;

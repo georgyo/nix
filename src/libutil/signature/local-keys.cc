@@ -10,6 +10,7 @@
 #include "nix/util/json-utils.hh"
 #include "nix/util/util.hh"
 #include "nix/util/deleter.hh"
+#include "nix/util/configuration.hh"
 
 namespace nix {
 

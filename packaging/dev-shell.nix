@@ -213,7 +213,10 @@ nixComponents.callPackage (
       version = lib.fileContents ../.version-determinate;
       name = finalAttrs.pname;
 
-      installFlags = "sysconfdir=$(out)/etc";
+      strictDeps = true;
+      __structuredAttrs = true;
+
+      installFlags = [ "sysconfdir=$(out)/etc" ];
       shellHook = ''
         PATH=$prefix/bin:$PATH
         unset PYTHONPATH
@@ -345,7 +348,7 @@ nixComponents.callPackage (
         ++ [
           pkgs.buildPackages.gnused
           modular.pre-commit.settings.package
-          (pkgs.writeScriptBin "pre-commit-hooks-install" modular.pre-commit.settings.installationScript)
+          (pkgs.writeShellScriptBin "pre-commit-hooks-install" modular.pre-commit.settings.installationScript)
           pkgs.buildPackages.nixfmt
           pkgs.buildPackages.shellcheck
           pkgs.buildPackages.zizmor

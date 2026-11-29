@@ -279,6 +279,14 @@ public:
      */
     Symbol create(std::string_view s);
 
+    /**
+     * Converts a forced string value without context into a symbol.
+     */
+    Symbol create(const Value & v)
+    {
+        return create(v.string_view());
+    }
+
     std::vector<SymbolStr> resolve(const std::span<const Symbol> & symbols) const
     {
         std::vector<SymbolStr> result;

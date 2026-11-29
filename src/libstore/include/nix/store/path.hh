@@ -6,6 +6,7 @@
 #include <string_view>
 
 #include "nix/util/types.hh"
+#include "nix/util/filename.hh"
 #include "nix/util/json-impls.hh"
 #include "nix/util/json-non-null.hh"
 
@@ -62,16 +63,19 @@ void checkName(std::string_view name);
  *
  * See store/store-path.html for more information on a
  * conceptual level.
+ *
+ * A store path's base name is always a valid `Filename`, which is what
+ * this wraps.
  */
 class StorePath
 {
-    std::string baseName;
+    Filename baseName;
 
     struct Unchecked
     {};
 
     StorePath(std::string_view baseName, Unchecked)
-        : baseName(baseName)
+        : baseName(Filename::fromStringUnchecked(std::string{baseName}))
     {
     }
 
@@ -108,9 +112,40 @@ public:
     /** @throws BadStorePath */
     StorePath(const Hash & hash, std::string_view name);
 
-    std::string_view to_string() const noexcept
+    std::string_view to_string() const & noexcept
+    {
+        return baseName.str();
+    }
+
+    /**
+     * Unlike the other `to_string`, moves the name out, so that nothing
+     * can refer into a temporary.
+     *
+     * @see Filename::str which works the same way.
+     */
+    std::string to_string() && noexcept
+    {
+        return std::move(baseName).str();
+    }
+
+    /**
+     * The base name, as the name of the store object in the store
+     * directory.
+     */
+    const Filename & filename() const & noexcept
     {
         return baseName;
+    }
+
+    /**
+     * Unlike the other `filename`, moves the name out, so that nothing
+     * can refer into a temporary.
+     *
+     * @see Filename::str which works the same way.
+     */
+    Filename filename() && noexcept
+    {
+        return std::move(baseName);
     }
 
     bool operator==(const StorePath & other) const noexcept = default;
@@ -128,12 +163,12 @@ public:
 
     std::string_view name() const
     {
-        return std::string_view(baseName).substr(HashLen + 1);
+        return to_string().substr(HashLen + 1);
     }
 
     std::string_view hashPart() const
     {
-        return std::string_view(baseName).substr(0, HashLen);
+        return to_string().substr(0, HashLen);
     }
 
     static const StorePath dummy;

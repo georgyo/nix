@@ -918,76 +918,75 @@ struct GitInputScheme : InputScheme
         AutoDelete delTmpDir(tmpDir, true);
 
         auto storePath =
-            options.submodules
-                ? [&]() {
-                      // Nix < 2.20 used `git checkout` for repos with submodules.
-                      StringSink sink; // don't pollute stdout
-                      runProgram2(
-                          {.spawnOptions =
-                               {.program = GIT_PROGRAM,
-                                .args = {OS_STR("init"), tmpDir.native(), OS_STR("-b"), OS_STR("master")}},
-                           .standardOut = &sink});
-                      runProgram2(
-                          {.spawnOptions =
-                               {.program = GIT_PROGRAM,
-                                .args =
-                                    {OS_STR("-C"),
-                                     tmpDir.native(),
-                                     OS_STR("remote"),
-                                     OS_STR("add"),
-                                     OS_STR("origin"),
-                                     repoDir.native()}},
-                           .standardOut = &sink});
-                      runProgram2(
-                          {.spawnOptions =
-                               {.program = GIT_PROGRAM,
-                                .args =
-                                    {OS_STR("-C"),
-                                     tmpDir.native(),
-                                     OS_STR("fetch"),
-                                     OS_STR("--quiet"),
-                                     OS_STR("origin"),
-                                     string_to_os_string(rev.gitRev())}},
-                           .standardOut = &sink});
-                      runProgram2(
-                          {.spawnOptions =
-                               {.program = GIT_PROGRAM,
-                                .args =
-                                    {OS_STR("-C"),
-                                     tmpDir.native(),
-                                     OS_STR("checkout"),
-                                     OS_STR("--quiet"),
-                                     string_to_os_string(rev.gitRev())}},
-                           .standardOut = &sink});
-                      PathFilter filter = [&](const std::string & path) { return baseNameOf(path) != ".git"; };
-                      return store.addToStore(
-                          "source",
-                          {getFSSourceAccessor(), CanonPath(tmpDir.string())},
-                          ContentAddressMethod::Raw::NixArchive,
-                          HashAlgorithm::SHA256,
-                          {},
-                          filter);
-                  }()
-                : [&]() {
-                      // Nix < 2.20 used `git archive` for repos without submodules.
-                      auto source = sinkToSource([&](Sink & sink) {
-                          runProgram2(
-                              {.spawnOptions =
-                                   {.program = GIT_PROGRAM,
-                                    .args =
-                                        {OS_STR("-C"),
-                                         repoDir.native(),
-                                         OS_STR("--git-dir"),
-                                         string_to_os_string(repoInfo.gitDir),
-                                         OS_STR("archive"),
-                                         string_to_os_string(rev.gitRev())}},
-                               .standardOut = &sink});
-                      });
+            options.submodules ? [&]() {
+                // Nix < 2.20 used `git checkout` for repos with submodules.
+                StringSink sink; // don't pollute stdout
+                runProgram2(
+                    {.spawnOptions =
+                         {.program = GIT_PROGRAM,
+                          .args = {OS_STR("init"), tmpDir.native(), OS_STR("-b"), OS_STR("master")}},
+                     .standardOut = &sink});
+                runProgram2(
+                    {.spawnOptions =
+                         {.program = GIT_PROGRAM,
+                          .args =
+                              {OS_STR("-C"),
+                               tmpDir.native(),
+                               OS_STR("remote"),
+                               OS_STR("add"),
+                               OS_STR("origin"),
+                               repoDir.native()}},
+                     .standardOut = &sink});
+                runProgram2(
+                    {.spawnOptions =
+                         {.program = GIT_PROGRAM,
+                          .args =
+                              {OS_STR("-C"),
+                               tmpDir.native(),
+                               OS_STR("fetch"),
+                               OS_STR("--quiet"),
+                               OS_STR("origin"),
+                               string_to_os_string(rev.gitRev())}},
+                     .standardOut = &sink});
+                runProgram2(
+                    {.spawnOptions =
+                         {.program = GIT_PROGRAM,
+                          .args =
+                              {OS_STR("-C"),
+                               tmpDir.native(),
+                               OS_STR("checkout"),
+                               OS_STR("--quiet"),
+                               string_to_os_string(rev.gitRev())}},
+                     .standardOut = &sink});
+                PathFilter filter = [&](const std::string & path) { return baseNameOf(path) != ".git"; };
+                return store.addToStore(
+                    "source",
+                    SourcePath{makeFSSourceAccessor(tmpDir)},
+                    ContentAddressMethod::Raw::NixArchive,
+                    HashAlgorithm::SHA256,
+                    {},
+                    filter);
+            }()
+                               : [&]() {
+                                     // Nix < 2.20 used `git archive` for repos without submodules.
+                                     auto source = sinkToSource([&](Sink & sink) {
+                                         runProgram2(
+                                             {.spawnOptions =
+                                                  {.program = GIT_PROGRAM,
+                                                   .args =
+                                                       {OS_STR("-C"),
+                                                        repoDir.native(),
+                                                        OS_STR("--git-dir"),
+                                                        string_to_os_string(repoInfo.gitDir),
+                                                        OS_STR("archive"),
+                                                        string_to_os_string(rev.gitRev())}},
+                                              .standardOut = &sink});
+                                     });
 
-                      unpackTarfile(*source, tmpDir);
+                                     unpackTarfile(*source, tmpDir);
 
-                      return store.addToStore("source", {getFSSourceAccessor(), CanonPath(tmpDir.string())});
-                  }();
+                                     return store.addToStore("source", SourcePath{makeFSSourceAccessor(tmpDir)});
+                                 }();
 
         settings.getCache()->upsert(
             cacheKey, {{"hash", store.queryPathInfo(storePath)->narHash.to_string(HashFormat::SRI, true)}});
@@ -1283,7 +1282,7 @@ struct GitInputScheme : InputScheme
 
             for (auto & submodule : repoInfo.workdirInfo.submodules) {
                 if (!getSubmodulesAttr(input) || submodule.url.empty()) {
-                    mounts.insert_or_assign(submodule.path, makeEmptySourceAccessor());
+                    mounts.insert_or_assign(submodule.path, makeEmptyDirectorySourceAccessor());
                     continue;
                 }
 

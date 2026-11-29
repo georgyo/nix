@@ -118,27 +118,6 @@ let
     # `mesonBuildType` defaults to `plain` if not specified. We want our Nix-built binaries to be optimized by default.
     # More on build types here: https://mesonbuild.com/Builtin-options.html#details-for-buildtype.
     mesonBuildType = "release";
-    # NOTE:
-    # Users who are debugging Nix builds are expected to set the environment variable `mesonBuildType`, per the
-    # guidance in https://github.com/NixOS/nix/blob/8a3fc27f1b63a08ac983ee46435a56cf49ebaf4a/doc/manual/source/development/debugging.md?plain=1#L10.
-    # For this reason, we don't want to refer to `finalAttrs.mesonBuildType` here, but rather use the environment variable.
-    preConfigure =
-      prevAttrs.preConfigure or ""
-      +
-        lib.optionalString
-          (
-            !(stdenv.hostPlatform.isWindows || stdenv.hostPlatform.isCygwin)
-            # build failure
-            && !stdenv.hostPlatform.isStatic
-            # LTO breaks exception handling on x86-64-darwin.
-            && stdenv.system != "x86_64-darwin"
-          )
-          ''
-            case "$mesonBuildType" in
-            release|minsize) appendToVar mesonFlags "-Db_lto=true"  ;;
-            *)               appendToVar mesonFlags "-Db_lto=false" ;;
-            esac
-          '';
     nativeBuildInputs = [
       meson
       ninja
@@ -156,14 +135,13 @@ let
     ];
   };
 
-  mesonBuildLayer = finalAttrs: prevAttrs: rec {
+  mesonBuildLayer = finalAttrs: prevAttrs: {
     nativeBuildInputs = prevAttrs.nativeBuildInputs or [ ] ++ [
       pkg-config
     ];
-    separateDebugInfo = !stdenv.hostPlatform.isStatic;
-    # needed by separateDebugInfo
+    # Needs `__structuredAttrs`, which `nixDefaultsLayer` enables.
     # SEE: https://github.com/NixOS/nixpkgs/pull/394674/commits/a4d355342976e9e9823fb94f133bc43ebec9da5b
-    __structuredAttrs = separateDebugInfo;
+    separateDebugInfo = !stdenv.hostPlatform.isStatic;
   };
 
   mesonLibraryLayer = finalAttrs: prevAttrs: {
@@ -258,6 +236,7 @@ let
 
   nixDefaultsLayer = finalAttrs: prevAttrs: {
     strictDeps = prevAttrs.strictDeps or true;
+    __structuredAttrs = prevAttrs.__structuredAttrs or true;
     enableParallelBuilding = true;
     pos = builtins.unsafeGetAttrPos "pname" prevAttrs;
     meta = prevAttrs.meta or { } // {
@@ -404,6 +383,8 @@ in
               pkgs.buildPackages.stdenvNoCC.mkDerivation {
                 name = "${finalScope.src.name or "nix-source"}-patched";
                 inherit (finalScope) src patches;
+                strictDeps = true;
+                __structuredAttrs = true;
               }
             );
         resolvePath = p: finalScope.patchedSrc + "/${resolveRelPath p}";

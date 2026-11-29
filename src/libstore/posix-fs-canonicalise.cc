@@ -11,6 +11,8 @@
 #  include <sys/xattr.h>
 #endif
 
+#include <fcntl.h>
+#include <unistd.h>
 #include <sys/stat.h>
 
 namespace nix {
@@ -214,6 +216,9 @@ class CanonicalisingRestoreHooks : public RestoreSinkHooks
 #if NIX_SUPPORT_ACL
     const StringSet & ignoredAcls;
 #endif
+#ifndef __linux__
+    bool symlinkPermissionsUnsupported = false;
+#endif
 
     void canonicaliseTimestampAndPermissions(Descriptor fd, mode_t mode)
     {
@@ -270,6 +275,19 @@ public:
             {.tv_sec = 0, .tv_nsec = UTIME_OMIT}, /* Leave alone. tv_sec is ignored. */
             {.tv_sec = mtimeStore, .tv_nsec = 0},
         };
+
+        /* What other OS-es definitely don't support symlink permissions? */
+#  ifndef __linux__
+        if (!symlinkPermissionsUnsupported && ::fchmodat(parentFd, name.c_str(), 0777, AT_SYMLINK_NOFOLLOW) == -1) {
+            if (errno == EOPNOTSUPP) {
+                symlinkPermissionsUnsupported = true;
+            } else {
+                throw SysError([&]() {
+                    return HintFmt("setting permissions on %1%", PathFmt(descriptorToPath(parentFd) / name.path()));
+                });
+            }
+        }
+#  endif
 
         if (::utimensat(parentFd, name.c_str(), times, AT_SYMLINK_NOFOLLOW) == -1)
             throw SysError([&]() {

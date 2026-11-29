@@ -186,10 +186,12 @@ sources = [ config_priv_h ] + files(
   'error.cc',
   'executable-path.cc',
   'exit.cc',
+  'merkle-files.cc',
   'experimental-features.cc',
   'file-content-address.cc',
   'file-descriptor.cc',
   'file-system.cc',
+  'filename.cc',
   'forwarding-source-accessor.cc',
   'fs-sink.cc',
   'git.cc',
@@ -246,6 +248,10 @@ endif
 
 if host_machine.system() == 'freebsd'
   subdir('freebsd')
+endif
+
+if host_machine.system() == 'darwin'
+  subdir('darwin')
 endif
 
 if host_machine.system() == 'windows'

@@ -9,6 +9,7 @@
 #include "nix/fetchers/provenance.hh"
 #include "nix/util/url.hh"
 #include "nix/util/users.hh"
+#include "nix/util/logging.hh"
 #include "nix/store/pathlocks.hh"
 #include "nix/util/environment-variables.hh"
 
@@ -549,9 +550,11 @@ void InputScheme::clone(
 
     Activity act(*logger, lvlTalkative, actUnknown, fmt("copying '%s' to %s...", input2.to_string(), PathFmt(destDir)));
 
-    RestoreSink sink(/*startFsync=*/false);
-    sink.dstPath = destDir;
-    copyRecursive(*accessor, CanonPath::root, sink, CanonPath::root);
+    /* This is used with an arbitrary user-given path (just `nix flake
+       clone` currently) and so we better follow any symlinks in its
+       parent directories. */
+    auto sink = RestoreSink::forPath(destDir, /*startFsync=*/false);
+    copyRecursive(*accessor, CanonPath::root, sink);
 }
 
 std::optional<ExperimentalFeature> InputScheme::experimentalFeature() const

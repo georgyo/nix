@@ -33,6 +33,7 @@ deps_private += rapidcheck
 deps_private_no_pkgconfig += cxx.find_library(
   'rapidcheck',
   dirs : [ rapidcheck.get_variable('libdir') ],
+  static : get_option('default_library') == 'static',
 )
 
 gtest = dependency('gtest', main : true)
@@ -43,6 +44,9 @@ deps_private += gmock
 
 libgit2 = dependency('libgit2')
 deps_private += libgit2
+
+zlib = dependency('zlib')
+deps_private += zlib
 
 subdir('nix-meson-build-support/common')
 

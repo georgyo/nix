@@ -252,7 +252,7 @@ LocalStore::LocalStore(ref<const Config> config)
         std::filesystem::path path = config->realStoreDir.get();
         std::filesystem::path root = path.root_path();
         while (path != root) {
-            if (std::filesystem::is_symlink(path))
+            if (isSymlink(path))
                 throw Error(
                     "the path %1% is a symlink; "
                     "this is not allowed for the Nix store and its parent directories",
@@ -1204,10 +1204,9 @@ static void moveTempPathIntoStore(
            (https://github.com/NixOS/nix/issues/6262). So we can't copy to a temporary location and rename that to
            `realPath`, since that rename would fail in the same way. Copy directly to `realPath` instead. */
         warn("can't rename %s as %s, copying instead", PathFmt(tempPath), PathFmt(realPath));
-        RestoreSink copySink{/*startFsync=*/false, hooks};
-        copySink.dstPath = realPath;
+        auto copySink = RestoreSink::forPath(realPath, /*startFsync=*/false, hooks);
         AutoDelete delRealPath(realPath);
-        copyRecursive(*makeFSSourceAccessor(tempPath), CanonPath::root, copySink, CanonPath::root);
+        copyRecursive(*makeFSSourceAccessor(tempPath), CanonPath::root, copySink);
         delRealPath.cancel();
     }
 }
@@ -1223,10 +1222,11 @@ void LocalStore::doAddToStore(const ValidPathInfo & info, Source & source, Repai
        the expected location. */
     auto [tempDir, tempDirFd] = createTempDirInStore();
     AutoDelete delTempDir(tempDir);
-    std::filesystem::path tempPath = tempDir / "x";
+    auto tempName = OsFilename::fromPathAsserting("x");
+    std::filesystem::path tempPath = tempDir / tempName.path();
 
     /* Maybe free up some disk space (before writing the NAR) so that
-       restorePath() below doesn't fail with ENOSPC. */
+       restoring it below doesn't fail with ENOSPC. */
     autoGC();
 
     /* While restoring the path from the NAR, compute the hash
@@ -1236,7 +1236,13 @@ void LocalStore::doAddToStore(const ValidPathInfo & info, Source & source, Repai
     TeeSource wrapperSource{source, hashSink};
     auto canonicalisingRestoreHooks = makeCanonicalisingRestoreHooks(NIX_WHEN_SUPPORT_ACLS2(localSettings.ignoredAcls));
 
-    restorePath(tempPath, wrapperSource, localSettings.fsyncStorePaths, canonicalisingRestoreHooks.get());
+    RestoreSink restoreSink{
+        tempDirFd.get(),
+        tempName,
+        localSettings.fsyncStorePaths,
+        canonicalisingRestoreHooks.get(),
+    };
+    parseDump(restoreSink, wrapperSource);
 
     auto hashResult = hashSink.finish();
 
@@ -1594,9 +1600,16 @@ StorePath LocalStore::addToStoreFromDump(
 
         std::tie(tempDir, tempDirFd) = createTempDirInStore();
         delTempDir = std::make_unique<AutoDelete>(tempDir);
-        tempPath = tempDir / "x";
+        auto tempName = OsFilename::fromPathAsserting("x");
+        tempPath = tempDir / tempName.path();
 
-        restorePath(tempPath, bothSource, dumpMethod, localSettings.fsyncStorePaths, canonicalisingRestoreHooks.get());
+        RestoreSink restoreSink{
+            tempDirFd.get(),
+            tempName,
+            localSettings.fsyncStorePaths,
+            canonicalisingRestoreHooks.get(),
+        };
+        restorePath(restoreSink, bothSource, dumpMethod);
 
         std::string().swap(dump);
     }
@@ -1649,14 +1662,12 @@ StorePath LocalStore::addToStoreFromDump(
                 auto fim = hashMethod.getFileIngestionMethod();
                 switch (fim) {
                 case FileIngestionMethod::Flat:
-                case FileIngestionMethod::NixArchive:
-                    restorePath(
-                        realPath,
-                        dumpSource,
-                        (FileSerialisationMethod) fim,
-                        localSettings.fsyncStorePaths,
-                        canonicalisingRestoreHooks.get());
+                case FileIngestionMethod::NixArchive: {
+                    auto restoreSink =
+                        RestoreSink::forPath(realPath, localSettings.fsyncStorePaths, canonicalisingRestoreHooks.get());
+                    restorePath(restoreSink, dumpSource, (FileSerialisationMethod) fim);
                     break;
+                }
                 case FileIngestionMethod::Git:
                     // doesn't correspond to serialization method, so
                     // this should be unreachable
