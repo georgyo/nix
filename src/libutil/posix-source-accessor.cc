@@ -73,6 +73,23 @@ protected:
      */
     std::atomic<time_t> mtime = 0;
 
+    /**
+     * If `setPathDisplay()` was called (e.g. to show the paths of a
+     * fetched input as `«git+file://...»/foo` rather than as a path in
+     * the store), the corresponding `showPath()` result. Otherwise
+     * `std::nullopt`, in which case the physical path is shown.
+     */
+    std::optional<std::string> showPathWithDisplayPrefix(const CanonPath & path) const
+    {
+        if (displayPrefix.empty())
+            return std::nullopt;
+        if (path.isRoot())
+            return displayPrefix; /* No trailing slash. */
+        if (displayPrefix.ends_with('/'))
+            return displayPrefix + path.rel();
+        return displayPrefix + path.abs();
+    }
+
     void maybeUpdateMtime(time_t seenMTime)
     {
         if (trackLastModified) {
@@ -135,7 +152,7 @@ public:
         , parent(parent)
         , st(st_)
     {
-        displayPrefix.clear(); /* Isn't used. */
+        displayPrefix.clear(); /* Only used if set by `setPathDisplay()`. */
         assert(S_ISREG(st.st_mode));
         maybeUpdateMtime(st.st_mtime);
     }
@@ -159,6 +176,8 @@ public:
 
     std::string showPath(const CanonPath & path) override
     {
+        if (auto s = showPathWithDisplayPrefix(path))
+            return *s;
         const std::filesystem::path absPath = getAbsPath();
         if (path.isRoot())
             return absPath.generic_string();
@@ -362,7 +381,7 @@ public:
         , fsPath(std::move(path))
         , parent(parent)
     {
-        displayPrefix.clear(); /* Isn't used. */
+        displayPrefix.clear(); /* Only used if set by `setPathDisplay()`. */
         if (dirFdCacheSize)
             dirFdCache = std::make_shared<Sync<LRUCache<OsCanonPath, ref<AutoCloseFD>>>>(dirFdCacheSize);
     }
@@ -408,6 +427,8 @@ public:
 
     std::string showPath(const CanonPath & path) override
     {
+        if (auto s = showPathWithDisplayPrefix(path))
+            return *s;
         const std::filesystem::path absPath = getAbsPath();
         if (path.isRoot())
             return absPath.generic_string(); /* No trailing slash. */
