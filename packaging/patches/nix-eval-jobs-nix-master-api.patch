@@ -81,9 +81,18 @@ index a8986f0..d3c2e66 100644
      auto newDrvPath = store->writeDerivation(drv);
      if (newDrvPath == drvPath) {
 diff --git a/src/drv.cc b/src/drv.cc
-index a1754ee..b3a736e 100644
+index a1754ee..a7a30a9 100644
 --- a/src/drv.cc
 +++ b/src/drv.cc
+@@ -7,7 +7,7 @@
+ #include <nix/store/globals.hh>
+ #include <nix/expr/value-to-json.hh>
+ #include <nix/store/derivations.hh>
+-#include <nix/store/derivation-options.hh>
++#include <nix/store/derivation/options.hh>
+ #include <nix/expr/get-drvs.hh>
+ #include <nix/store/derived-path-map.hh>
+ #include <nix/expr/eval.hh>
 @@ -29,6 +29,7 @@
  #include <exception>
  #include <map>
@@ -129,6 +138,18 @@ index a1754ee..b3a736e 100644
  /* The fields of a derivation that are printed in json form */
  auto Drv::fromPackageInfo(std::string &attrPath, nix::EvalState &state,
                            nix::PackageInfo &packageInfo, MyArgs &args,
+@@ -146,8 +155,9 @@ auto Drv::fromPackageInfo(std::string &attrPath, nix::EvalState &state,
+             if (args.showInputDrvs) {
+                 result.inputDrvs = queryInputDrvs(drv);
+             }
+-            auto drvOptions = derivationOptionsFromStructuredAttrs(
+-                *store, drv.env, get(drv.structuredAttrs));
++            auto drvOptions = nix::derivation::optionsFromStructuredAttrs(
++                *store, drv.env,
++                drv.structuredAttrs ? &*drv.structuredAttrs : nullptr);
+             result.requiredSystemFeatures =
+                 std::optional(drvOptions.getRequiredSystemFeatures(drv));
+             precise = true;
 diff --git a/src/drv.hh b/src/drv.hh
 index 12b5523..5e07621 100644
 --- a/src/drv.hh
@@ -155,10 +176,18 @@ index 12b5523..5e07621 100644
  JSON_IMPL(Constituents)
  JSON_IMPL(Drv)
 diff --git a/src/eval-args.cc b/src/eval-args.cc
-index f86f5c7..9afa025 100644
+index f86f5c7..68da856 100644
 --- a/src/eval-args.cc
 +++ b/src/eval-args.cc
-@@ -209,9 +209,8 @@ MyArgs::MyArgs() : MixCommonArgs("nix-eval-jobs") {
+@@ -9,6 +9,7 @@
+ #include <nix/flake/flake.hh>
+ #include <nix/flake/lockfile.hh>
+ #include <nix/util/canon-path.hh>
++#include <nix/util/source-path.hh>
+ #include <nix/main/common-args.hh>
+ #include <nix/cmd/common-eval-args.hh>
+ #include <nix/util/source-accessor.hh>
+@@ -209,9 +210,8 @@ MyArgs::MyArgs() : MixCommonArgs("nix-eval-jobs") {
              }
              lockFlags.inputOverrides.insert_or_assign(
                  std::move(*path),
@@ -170,6 +199,21 @@ index f86f5c7..9afa025 100644
          }},
      });
  
+@@ -222,10 +222,10 @@ MyArgs::MyArgs() : MixCommonArgs("nix-eval-jobs") {
+         .category = category,
+         .labels = {"flake-lock-path"},
+         .handler = {[&](const std::string &lockFilePath) -> void {
+-            lockFlags.referenceLockFilePath = {
+-                nix::getFSSourceAccessor(),
+-                nix::CanonPath(nix::absPath(lockFilePath).string()),
+-            };
++            /* If there is no such file, that means there is no lock
++               file. */
++            lockFlags.referenceLockFilePath =
++                nix::selfContainedHostFileOrError(lockFilePath);
+         }},
+         .completer = completePath,
+     });
 diff --git a/src/eval-log.hh b/src/eval-log.hh
 index b599a0c..e41cd1a 100644
 --- a/src/eval-log.hh
