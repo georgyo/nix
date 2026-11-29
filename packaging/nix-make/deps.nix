@@ -229,6 +229,11 @@ in
     pkgconfig = [ "libgit2" ];
   }
   {
+    prefix = "zlib.h";
+    pkg = deps.zlib;
+    pkgconfig = [ "zlib" ];
+  }
+  {
     prefix = "wasmtime";
     pkg = [
       deps.wasmtime
