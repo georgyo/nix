@@ -91,3 +91,7 @@ extend-identifiers = { SME = "SME" }
 [type.allow-skool]
 extend-glob = ["nix-channel.cc"]
 extend-words = { skool = "skool" } # :)
+
+[type.allow-requeueing]
+extend-glob = ["filetransfer.cc", "binary-cache.sh"] # Determinate's "requeueing" log message, and its test
+extend-words = { requeueing = "requeueing" }
