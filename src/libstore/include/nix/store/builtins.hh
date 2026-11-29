@@ -12,8 +12,6 @@
 
 namespace nix {
 
-struct StructuredAttrs;
-
 struct BuiltinBuilderContext
 {
     const BasicDerivation & drv;
