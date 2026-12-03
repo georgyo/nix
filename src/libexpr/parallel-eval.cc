@@ -937,7 +937,7 @@ ValueStorage<sizeof(void *)>::waitOnThunk(EvalState & state, PackedPointer expec
 
     /* Wait for another thread to finish this value. */
     if (threadId == myEvalThreadId)
-        state.error<InfiniteRecursionError>((const Value *) this, "infinite recursion encountered")
+        state.error<InfiniteRecursionError>((const Value *) this, "infinite recursion encountered"_fmt)
             .atPos(((Value &) *this).determinePos(noPos))
             .debugThrow();
 

@@ -715,9 +715,9 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
     buildResult.startTime = time(nullptr); // inexact
 
     auto msg =
-        fmt(buildMode == bmRepair  ? "repairing outputs of '%s'"
-            : buildMode == bmCheck ? "checking outputs of '%s'"
-                                   : "building '%s'",
+        fmt(buildMode == bmRepair  ? "repairing outputs of '%s'"_fmt
+            : buildMode == bmCheck ? "checking outputs of '%s'"_fmt
+                                   : "building '%s'"_fmt,
             worker.store.printStorePath(drvPath));
     msg += fmt(" on '%s'", machineName);
 
@@ -917,9 +917,9 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
 
     auto started = [&]() {
         auto msg =
-            fmt(buildMode == bmRepair  ? "repairing outputs of '%s'"
-                : buildMode == bmCheck ? "checking outputs of '%s'"
-                                       : "building '%s'",
+            fmt(buildMode == bmRepair  ? "repairing outputs of '%s'"_fmt
+                : buildMode == bmCheck ? "checking outputs of '%s'"_fmt
+                                       : "building '%s'"_fmt,
                 worker.store.printStorePath(drvPath));
         auto act = make_ref<Activity>(
             *logger,

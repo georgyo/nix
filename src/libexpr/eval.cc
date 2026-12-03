@@ -21,6 +21,7 @@
 #include "nix/fetchers/filtering-source-accessor.hh"
 #include "nix/util/memory-source-accessor.hh"
 #include "nix/util/mounted-source-accessor.hh"
+#include "nix/util/source-accessor.hh"
 #include "nix/expr/gc-small-vector.hh"
 #include "nix/util/url.hh"
 #include "nix/fetchers/fetch-to-store.hh"
@@ -37,6 +38,7 @@
 #include <cstdlib>
 #include <exception>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <cstring>
 #include <optional>
@@ -343,7 +345,7 @@ EvalState::EvalState(
 #ifdef _WIN32
             /* `/` is not absolute on Windows, which has a root per drive.
                Use the current drive's, which is what a path without a drive,
-               like `/foo`, refers to anyway. */
+               like `/foo`, refers to anyway. See also `maybeRootCanonPath`. */
             std::filesystem::current_path().root_path()
 #else
             "/"
@@ -557,8 +559,12 @@ void EvalState::checkURI(const std::string & uri0)
     {
         std::filesystem::path path(uri0);
         if (path.is_absolute()) {
+            /* A path the root filesystem cannot reach is not allowed. */
+            auto canonPath = maybeRootCanonPath(path);
+            if (!canonPath)
+                throw RestrictedPathError("access to URI '%s' is forbidden in restricted mode", uri0);
             if (auto rootFS2 = rootFS.dynamic_pointer_cast<AllowListSourceAccessor>())
-                rootFS2->checkAccess(CanonPath(path.string()));
+                rootFS2->checkAccess(*canonPath);
             return;
         }
     }
@@ -566,8 +572,11 @@ void EvalState::checkURI(const std::string & uri0)
     try {
         ParsedURL uri = parseURL(uri0);
         if (uri.scheme == "file") {
+            auto canonPath = maybeRootCanonPath(urlPathToPath(uri.path));
+            if (!canonPath)
+                throw RestrictedPathError("access to URI '%s' is forbidden in restricted mode", uri0);
             if (auto rootFS2 = rootFS.dynamic_pointer_cast<AllowListSourceAccessor>())
-                rootFS2->checkAccess(CanonPath(urlPathToPath(uri.path).string()));
+                rootFS2->checkAccess(*canonPath);
             return;
         }
     } catch (BadURL &) {
@@ -962,15 +971,16 @@ void EvalState::runDebugRepl(const Error * error, const Env & env, const Expr & 
 }
 
 template<typename... Args>
-void EvalState::addErrorTrace(Error & e, const Args &... formatArgs) const
+void EvalState::addErrorTrace(Error & e, FormatString<sizeof...(Args)> fs, const Args &... formatArgs) const
 {
-    e.addTrace(nullptr, HintFmt(formatArgs...));
+    e.addTrace(nullptr, HintFmt(fs, formatArgs...));
 }
 
 template<typename... Args>
-void EvalState::addErrorTrace(Error & e, const PosIdx pos, const Args &... formatArgs) const
+void EvalState::addErrorTrace(
+    Error & e, const PosIdx pos, FormatString<sizeof...(Args)> fs, const Args &... formatArgs) const
 {
-    e.addTrace(positions[pos], HintFmt(formatArgs...));
+    e.addTrace(positions[pos], HintFmt(fs, formatArgs...));
 }
 
 /* This is kept out of line because its temporaries would otherwise be
@@ -978,11 +988,11 @@ void EvalState::addErrorTrace(Error & e, const PosIdx pos, const Args &... forma
    using the debugger. */
 template<typename... Args>
 [[gnu::noinline, gnu::cold]]
-static std::unique_ptr<DebugTraceStacker>
-makeDebugTraceStacker(EvalState & state, Expr & expr, Env & env, PosIdx pos, const Args &... formatArgs)
+static std::unique_ptr<DebugTraceStacker> makeDebugTraceStacker(
+    EvalState & state, Expr & expr, Env & env, PosIdx pos, FormatString<sizeof...(Args)> fs, const Args &... formatArgs)
 {
     return std::make_unique<DebugTraceStacker>(
-        state, DebugTrace{.pos = pos, .expr = expr, .env = env, .hint = HintFmt(formatArgs...), .isError = false});
+        state, DebugTrace{.pos = pos, .expr = expr, .env = env, .hint = HintFmt(fs, formatArgs...), .isError = false});
 }
 
 DebugTraceStacker::DebugTraceStacker(EvalState & evalState, DebugTrace t)
@@ -2036,12 +2046,15 @@ void EvalState::callFunction(Value & fun, std::span<Value * const> args, Value &
                 if (lambda.arg)
                     env2.values[displ++] = args[0];
 
-                /* For each formal argument, get the actual argument.  If
-                   there is no matching actual argument but the formal
-                   argument has a default, use the default. */
+                /* For each formal argument, get the actual argument. If there is no matching actual argument but the
+                   formal argument has a default, use the default. The formals are sorted by symbol, like the
+                   attributes, so the lookups can use Bindings::ForwardLookup, which takes O(m + m log(n / m + 1))
+                   comparisons for m formals and n arguments: at most O(m + n), and O(m log n) if there are far more
+                   arguments than formals. */
                 size_t attrsUsed = 0;
+                Bindings::ForwardLookup lookup(args[0]->attrs());
                 for (auto & i : formals->formals) {
-                    auto j = args[0]->attrs()->get(i.name);
+                    auto j = lookup.get(i.name);
                     if (!j) {
                         if (!i.def)
                             throwMissingArgument(*this, lambda, *vCur.lambda().env, i.name, pos);
@@ -2218,8 +2231,9 @@ void EvalState::autoCallFunction(const Bindings & args, Value & fun, Value & res
             attrs.insert(v);
     } else {
         // Otherwise, only pass the arguments that the function accepts
+        Bindings::ForwardLookup lookup(&args);
         for (auto & i : formals->formals) {
-            auto j = args.get(i.name);
+            auto j = lookup.get(i.name);
             if (j) {
                 attrs.insert(*j);
             } else if (!i.def) {
@@ -2325,107 +2339,8 @@ void ExprOpImpl::eval(EvalState & state, Env & env, Value & v)
         || state.evalBool(env, e2, "in the right operand of '->'"));
 }
 
-/**
- * Return the number of attributes that occur in both `a` and `b`.
- */
-static size_t countCommonAttrs(const Bindings & a, const Bindings & b)
+void ExprOpUpdate::eval(EvalState & state, Value & v, Value & v1, Value & v2)
 {
-    size_t count = 0;
-
-    auto & small = a.size() <= b.size() ? a : b;
-    auto & large = a.size() <= b.size() ? b : a;
-
-    /* If one set is much smaller than the other, look up each of its
-       attributes in the other set, which is O(|small| * log(|large|)).
-       Otherwise do a simultaneous scan of both sets, which is
-       O(|small| + |large|). */
-    if (small.size() * 16 <= large.size()) {
-        for (auto & attr : small)
-            if (large.get(attr.name))
-                ++count;
-    } else {
-        std::set_intersection(
-            a.begin(),
-            a.end(),
-            b.begin(),
-            b.end(),
-            boost::make_function_output_iterator([&]([[maybe_unused]] auto && _) { ++count; }));
-    }
-
-    return count;
-}
-
-/**
- * Store in `v` the result of `v1 // v2` by merging the attributes of
- * `v1` and `v2` into a new set. Both must be non-empty attribute
- * sets. Returns the number of attributes copied.
- *
- * This is not part of `ExprOpUpdate::eval()` because that function is
- * recursive (via the evaluation of its operands), so we don't want
- * the iterators used here to be part of its stack frame.
- */
-[[gnu::noinline]]
-static size_t mergeBindings(EvalState & state, Value & v1, Value & v2, Value & v)
-{
-    const Bindings & bindings1 = *v1.attrs();
-    const Bindings & bindings2 = *v2.attrs();
-
-    /* Count the attributes that occur in both sets, so that we can
-       allocate a result of exactly the right size. Since the sum of
-       the sizes can be a gross overestimate (e.g. when updating a
-       package set with an almost equal one), this is worth the extra
-       pass. */
-    auto nrCommon = countCommonAttrs(bindings1, bindings2);
-
-    if (nrCommon == bindings1.size()) {
-        /* Every attribute in the first set is overridden by the
-           second set, so the result is the second set. */
-        v = v2;
-        return 0;
-    }
-
-    auto attrs = state.buildBindings(bindings1.size() + bindings2.size() - nrCommon);
-
-    /* Merge the sets, preferring values from the second set.  Make
-       sure to keep the resulting vector in sorted order. */
-    auto i = bindings1.begin();
-    auto j = bindings2.begin();
-
-    while (i != bindings1.end() && j != bindings2.end()) {
-        if (i->name == j->name) {
-            attrs.insert(*j);
-            ++i;
-            ++j;
-        } else if (i->name < j->name) {
-            attrs.insert(*i);
-            ++i;
-        } else {
-            attrs.insert(*j);
-            ++j;
-        }
-    }
-
-    while (i != bindings1.end()) {
-        attrs.insert(*i);
-        ++i;
-    }
-
-    while (j != bindings2.end()) {
-        attrs.insert(*j);
-        ++j;
-    }
-
-    v.mkAttrs(attrs.alreadySorted());
-
-    return v.attrs()->size();
-}
-
-void ExprOpUpdate::eval(EvalState & state, Env & env, Value & v)
-{
-    Value v1, v2;
-    state.evalAttrs(env, e1, v1, "in the left operand of '//'");
-    state.evalAttrs(env, e2, v2, "in the right operand of '//'");
-
     state.nrOpUpdates++;
 
     const Bindings & bindings1 = *v1.attrs();
@@ -2440,30 +2355,118 @@ void ExprOpUpdate::eval(EvalState & state, Env & env, Value & v)
         return;
     }
 
-    /* Simple heuristic for determining whether attrs2 should be "layered" on top of
-       attrs1 instead of copying to a new Bindings. */
-    bool shouldLayer = [&]() -> bool {
-        if (bindings1.isLayerListFull())
-            return false;
+    /* Merge bindings2 with the topmost layers of bindings1 into a new layer, and share the layers below. A layer is
+       merged while the new layer has more than `eval-attrset-update-layer-size-threshold` attributes and the layer has
+       fewer than `eval-attrset-update-layer-ratio` times as many attributes as the new layer. A layer is also merged
+       if the new layer then still has at most `eval-attrset-update-layer-merge-threshold` attributes, so that chains
+       of small updates don't fill up the layer chain, and whenever the chain below the new layer is full. If the ratio
+       is 0, all layers are merged once the new layer has more attributes than the size threshold or the chain is full.
+       If the size threshold is 0, all layers are merged.
 
-        if (bindings2.size() > state.settings.bindingsUpdateLayerRhsSizeThreshold)
-            return false;
+       Apart from small layers, each layer thus has at least `ratio` times as many attributes as the one above it, so
+       an update copies only the small layers at the top instead of the whole set, and the chain needs at most
+       ratio / (ratio - 1) times the memory of a flat set. */
+    auto sizeThreshold = state.settings.bindingsUpdateLayerSizeThreshold.get();
+    auto ratio = state.settings.bindingsUpdateLayerRatio.get();
+    auto mergeThreshold = state.settings.bindingsUpdateLayerMergeThreshold.get();
+    if (!sizeThreshold)
+        mergeThreshold = std::numeric_limits<decltype(mergeThreshold)>::max();
 
-        return true;
-    }();
-
-    if (shouldLayer) {
-        auto attrs = state.buildBindings(bindings2.size());
-        attrs.layerOnTopOf(bindings1);
-
-        std::ranges::copy(bindings2, std::back_inserter(attrs));
-        v.mkAttrs(attrs.alreadySorted());
-
-        state.nrOpUpdateValuesCopied += bindings2.size();
-        return;
+    Bindings::BindingsCursor merged;
+    size_t newSize = bindings2.size();
+    const Bindings * base = &bindings1;
+    bool isFull = bindings1.isLayerListFull();
+    while (isFull || (newSize > sizeThreshold && (!ratio || newSize * ratio > base->numAttrs))
+           || newSize + base->numAttrs <= mergeThreshold) {
+        if (base->numAttrs != 0)
+            merged.push_back({.current = base->attrs, .remaining = base->numAttrs});
+        newSize += base->numAttrs;
+        base = base->baseLayer;
+        if (ratio)
+            isFull = false;
+        if (!base)
+            break;
     }
 
-    state.nrOpUpdateValuesCopied += mergeBindings(state, v1, v2, v);
+    auto attrs = state.buildBindings(newSize);
+    Bindings::ForwardLookup baseLookup(base);
+
+    /* k-way merge of bindings2 and the merged layers, k <= `maxLayers + 1`. For equal names, bindings2 has the highest
+       priority, followed by the merged layers from top to bottom. A linear scan for the smallest name makes the merge
+       O(k * newSize). Exhausted cursors are erased.
+
+       The chain of the result has the names of bindings1 and the names of bindings2 that aren't in bindings1. Only the
+       names of bindings2 that aren't in a merged layer are thus looked up in the base, which takes
+       O(m + m log(n / m + 1)) comparisons per base layer for m such names and a layer of size n. */
+    size_t newNames = 0;
+    auto j = bindings2.begin();
+    while (true) {
+        const Attr * next = j != bindings2.end() ? &*j : nullptr;
+        for (size_t i = 0; i < merged.size(); ++i)
+            if (!next || merged[i].current->name < next->name)
+                next = merged[i].current;
+        if (!next)
+            break;
+        Symbol name = next->name;
+        attrs.insert(*next);
+        bool fromBindings2 = j != bindings2.end() && j->name == name;
+        if (fromBindings2)
+            ++j;
+        bool inMerged = false;
+        for (size_t i = 0; i < merged.size();) {
+            if (merged[i].current->name == name) {
+                inMerged = true;
+                merged[i].increment();
+                if (merged[i].empty()) {
+                    merged.erase(i);
+                    continue;
+                }
+            }
+            ++i;
+        }
+        if (fromBindings2 && !inMerged && !baseLookup.get(name))
+            ++newNames;
+    }
+
+    v.mkAttrs(base ? attrs.layerOnTopOf(*base, bindings1.size() + newNames) : attrs.alreadySorted());
+
+    state.nrOpUpdateValuesCopied += v.attrs()->numAttrs;
+}
+
+void ExprOpUpdate::eval(EvalState & state, Env & env, Value & v)
+{
+    UpdateQueue q;
+    evalForUpdate(state, env, q);
+
+    Value vTmp;
+    vTmp.mkAttrs(&Bindings::emptyBindings);
+
+    for (auto & rhs : std::views::reverse(q)) {
+        /* Remember that queue is sorted rightmost attrset first. */
+        eval(state, /*v=*/vTmp, /*v1=*/vTmp, /*v2=*/rhs);
+    }
+
+    v = vTmp;
+}
+
+void Expr::evalForUpdate(EvalState & state, Env & env, UpdateQueue & q, std::string_view errorCtx)
+{
+    Value v;
+    state.evalAttrs(env, this, v, errorCtx);
+    q.push_back(v);
+}
+
+void ExprOpUpdate::evalForUpdate(EvalState & state, Env & env, UpdateQueue & q)
+{
+    /* Output rightmost attrset first to the merge queue as the one
+       with the most priority. */
+    e2->evalForUpdate(state, env, q, "in the right operand of '//'");
+    e1->evalForUpdate(state, env, q, "in the left operand of '//'");
+}
+
+void ExprOpUpdate::evalForUpdate(EvalState & state, Env & env, UpdateQueue & q, std::string_view errorCtx)
+{
+    evalForUpdate(state, env, q);
 }
 
 void ExprOpConcatLists::eval(EvalState & state, Env & env, Value & v)
@@ -3572,7 +3575,8 @@ SourcePath resolveExprPath(SourcePath path, bool addDefaultNix)
     while (!path.path.isRoot()) {
         // Basic cycle/depth limit to avoid infinite loops.
         if (++followCount >= maxFollow)
-            throw Error("too many symbolic links encountered while traversing the path '%s'", path);
+            throw SymlinkResolutionTooDeep(
+                path.path, "too many symbolic links encountered while traversing the path '%s'", path);
         auto p = path.parent().resolveSymlinks() / path.baseName();
         if (p.lstat().type != SourceAccessor::tSymlink)
             break;
@@ -3683,8 +3687,8 @@ SourcePath EvalState::findFile(const LookupPath & lookupPath, const std::string_
         return {corepkgsFS, CanonPath(path.substr(3))};
 
     error<ThrownError>(
-        settings.pureEval ? "cannot look up '<%s>' in pure evaluation mode (use '--impure' to override)"
-                          : "file '%s' was not found in the Nix search path (add it using $NIX_PATH or -I)",
+        settings.pureEval ? "cannot look up '<%s>' in pure evaluation mode (use '--impure' to override)"_fmt
+                          : "file '%s' was not found in the Nix search path (add it using $NIX_PATH or -I)"_fmt,
         path)
         .atPos(pos)
         .debugThrow();
@@ -3730,8 +3734,10 @@ EvalState::resolveLookupPathPath(const LookupPath::Path & value0, bool initAcces
         }
     }
 
-    {
-        auto path = rootPath(value);
+    if (auto canonPath = maybeRootCanonPath(std::filesystem::path{value}); !canonPath)
+        logWarning({.msg = HintFmt("Nix search path entry '%1%' is not on the current drive, ignoring", value)});
+    else {
+        SourcePath path{rootFS, std::move(*canonPath)};
 
         /* Allow access to paths in the search path. */
         if (initAccessControl) {

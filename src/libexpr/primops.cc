@@ -30,6 +30,7 @@
 #include "nix/util/override-provenance-source-accessor.hh"
 
 #include <boost/container/small_vector.hpp>
+#include <boost/iterator/function_output_iterator.hpp>
 #include <boost/unordered/concurrent_flat_map.hpp>
 #include <boost/unordered/unordered_flat_map.hpp>
 #include <nlohmann/json.hpp>

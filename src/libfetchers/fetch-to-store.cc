@@ -107,7 +107,7 @@ std::pair<StorePath, Hash> fetchToStore2(
         std::to_array<std::pair<std::string_view, Logger::Field>>({
             {"nix.source.path", path.to_string()},
         }),
-        fmt(mode == FetchMode::DryRun ? "hashing '%s'" : "copying '%s' to the store", path));
+        fmt(mode == FetchMode::DryRun ? "hashing '%s'"_fmt : "copying '%s' to the store"_fmt, path));
 
     auto filter2 = filter ? *filter : defaultPathFilter;
 
