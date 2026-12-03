@@ -40,7 +40,7 @@ static void * oomHandler(size_t requested)
 static size_t getFreeMem()
 {
     /* On Linux, use the `MemAvailable` or `MemFree` fields from
-       /proc/cpuinfo. */
+       /proc/meminfo. */
 #  ifdef __linux__
     {
         std::unordered_map<std::string, std::string> fields;
@@ -248,8 +248,8 @@ static inline void initGCReal()
         }
     });
 
-    /* Set the initial heap size to something fairly big (80% of
-       free RAM, up to a maximum of 4 GiB) so that in most cases
+    /* Set the initial heap size to something fairly big (50% of
+       free RAM, up to a maximum of 6 GiB) so that in most cases
        we don't need to garbage collect at all.  (Collection has a
        fairly significant overhead.)  The heap size can be overridden
        through libgc's GC_INITIAL_HEAP_SIZE environment variable.  We
@@ -260,7 +260,7 @@ static inline void initGCReal()
     if (!getEnv("GC_INITIAL_HEAP_SIZE")) {
         size_t size = 32 * 1024 * 1024;
 #  if HAVE_SYSCONF && defined(_SC_PAGESIZE) && defined(_SC_PHYS_PAGES)
-        size_t maxSize = 4ULL * 1024 * 1024 * 1024;
+        size_t maxSize = 6ULL * 1024 * 1024 * 1024;
         auto free = getFreeMem();
         size = std::max(size, std::min((size_t) (free * 0.5), maxSize));
 #  endif
@@ -274,6 +274,14 @@ size_t getGCCycles()
 {
     assertGCInitialized();
     return static_cast<size_t>(GC_get_gc_no()) - gcCyclesAfterInit;
+}
+
+[[gnu::noinline, gnu::cold]]
+void ** newAllocCache()
+{
+    /* Owns the caches of this thread. */
+    thread_local std::vector<std::shared_ptr<void *>> caches;
+    return caches.emplace_back(std::allocate_shared<void *>(traceable_allocator<void *>(), nullptr)).get();
 }
 
 #endif

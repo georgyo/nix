@@ -62,8 +62,8 @@ private:
     /**
      * The `actBuild` activity of the current (local or remote) build,
      * if any. It is kept alive until `init()` has reported the
-     * `resBuildResult` on it, so that the result is attached to the
-     * build's span rather than to activity 0.
+     * build result on it (cf. `logBuildResult()`), so that the result
+     * is attached to the build's span rather than to activity 0.
      */
     std::shared_ptr<Activity> buildAct;
 

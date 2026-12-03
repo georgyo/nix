@@ -216,12 +216,11 @@ Goal::Co<Goal::ExitCode> DerivationBuildingGoal::init()
        attached to the build's span. Results that don't come from an
        actual build (e.g. dependency failures) are reported on
        activity 0. */
-    logger->result(
+    logBuildResult(
         buildAct ? buildAct->id : 0,
-        resBuildResult,
-        nlohmann::json(KeyedBuildResult(
+        KeyedBuildResult(
             buildResult,
-            DerivedPath::Built{.drvPath = makeConstantStorePathRef(drvPath), .outputs = OutputsSpec::All{}})));
+            DerivedPath::Built{.drvPath = makeConstantStorePathRef(drvPath), .outputs = OutputsSpec::All{}}));
     buildAct.reset();
 
     co_return exitCode;

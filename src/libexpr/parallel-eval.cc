@@ -367,6 +367,11 @@ Executor::Executor(const EvalSettings & evalSettings)
 
 Executor::~Executor()
 {
+    shutdown();
+}
+
+void Executor::shutdown()
+{
     {
         auto state(state_.lock());
         quit = true;
@@ -381,7 +386,8 @@ Executor::~Executor()
     wakeupAllWorkers();
 
     for (auto & worker : workers)
-        worker->thread.join();
+        if (worker->thread.joinable())
+            worker->thread.join();
 
     /* A worker doesn't exit while it owns fibers, so no fiber stack
        can outlive this destructor. */
@@ -426,6 +432,10 @@ void Executor::createWorker()
        since they only run the scheduler loop; the actual evaluation
        happens on fibers, which have their own stacks. */
     worker->thread = std::thread([this, w]() {
+        /* Make sure that the counters of this thread are included in
+           the statistics. */
+        flushCountersAtThreadExit();
+
 #ifndef _WIN32
         /* Give the worker an alternate signal stack, so that signal
            handlers installed with `SA_ONSTACK` can run when a fiber on
@@ -556,9 +566,7 @@ bool Executor::runFiber(FiberPtr fiber)
            point `fib->ctx` is fully formed. */
         auto domain = fib->suspendDomain;
         assert(domain && fib->waitingOn);
-        auto n = ++currentSuspendedFibers;
-        if (n > maxSuspendedFibers)
-            maxSuspendedFibers = n;
+        maxSuspendedFibers.update(++currentSuspendedFibers);
         domain->waiters[fib->waitingOn].push_back(std::move(fiber));
         domain->mutex.unlock();
         /* Ownership of `fib` has passed to the wait list; it may be
@@ -657,8 +665,7 @@ void Executor::worker(Worker & self)
                 item = std::move(state->queue.extract(state->queue.begin()).mapped());
                 self.nrLiveFibers++;
                 state->nrLiveFibers++;
-                if (state->nrLiveFibers > maxLiveFibers)
-                    maxLiveFibers = state->nrLiveFibers;
+                maxLiveFibers.update(state->nrLiveFibers);
                 break;
             }
 
@@ -899,7 +906,7 @@ ValueStorage<sizeof(void *)>::waitOnThunk(EvalState & state, PackedPointer expec
     if (static_cast<PrimaryDiscriminator>(expectedP0 & discriminatorMask) == pdAwaited) {
         /* Make sure that the value is still awaited, now that we're
            holding the domain lock. */
-        auto p0_ = p0.load(std::memory_order_acquire);
+        auto p0_ = p0Atomic().load(std::memory_order_acquire);
         auto pd = static_cast<PrimaryDiscriminator>(p0_ & discriminatorMask);
 
         /* If the value has been finalized in the meantime (i.e. is no
@@ -911,7 +918,7 @@ ValueStorage<sizeof(void *)>::waitOnThunk(EvalState & state, PackedPointer expec
     } else {
         /* Mark this value as being waited on. */
         PackedPointer p0_ = expectedP0;
-        if (!p0.compare_exchange_strong(
+        if (!p0Atomic().compare_exchange_strong(
                 p0_,
                 pdAwaited | (threadId << discriminatorBits),
                 std::memory_order_acquire,
@@ -935,8 +942,7 @@ ValueStorage<sizeof(void *)>::waitOnThunk(EvalState & state, PackedPointer expec
             .debugThrow();
 
     state.nrThunksAwaitedSlow++;
-    state.currentlyWaiting++;
-    state.maxWaiting = std::max<uint64_t>(state.maxWaiting, state.currentlyWaiting);
+    state.maxWaiting.update(++state.currentlyWaiting);
 
     auto now1 = std::chrono::steady_clock::now();
 
@@ -962,7 +968,7 @@ ValueStorage<sizeof(void *)>::waitOnThunk(EvalState & state, PackedPointer expec
             throw Interrupted("interrupted by the user");
         checkInterrupt();
 
-        auto p0_ = p0.load(std::memory_order_acquire);
+        auto p0_ = p0Atomic().load(std::memory_order_acquire);
         auto pd = static_cast<PrimaryDiscriminator>(p0_ & discriminatorMask);
         /* Unlike the condition variable path below, fiber wakeups
            cannot be spurious: the wait list is keyed on the exact
@@ -977,7 +983,7 @@ ValueStorage<sizeof(void *)>::waitOnThunk(EvalState & state, PackedPointer expec
 
     while (true) {
         domain.cv.wait(lk);
-        auto p0_ = p0.load(std::memory_order_acquire);
+        auto p0_ = p0Atomic().load(std::memory_order_acquire);
         auto pd = static_cast<PrimaryDiscriminator>(p0_ & discriminatorMask);
         if (pd != pdAwaited) {
             assert(pd != pdThunk && pd != pdPending);
@@ -1068,7 +1074,10 @@ void EvalState::forceValueDeepParallel(Value & vRoot, PosIdx pos, bool spawnThun
         if (depth > maxDepth)
             return;
 
-        auto type = v.type();
+        /* Note: `v` may be a thunk that other threads are forcing, so
+           use `peekType()`. If it returns something other than
+           `nThunk`, `v` is finished and can be accessed safely. */
+        auto type = v.peekType();
         if (type == nString || type == nPath || type == nNull || type == nInt || type == nFloat || type == nBool
             || type == nFailed || type == nExternal)
             return;
@@ -1107,7 +1116,7 @@ void EvalState::forceValueDeepParallel(Value & vRoot, PosIdx pos, bool spawnThun
                 return;
         }
 
-        switch (v.type()) {
+        switch (type) {
 
         case nAttrs: {
 

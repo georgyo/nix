@@ -36,8 +36,7 @@ PathSubstitutionGoal::~PathSubstitutionGoal()
 
 PathSubstitutionGoal::Result PathSubstitutionGoal::logResult(Result result, ActivityId act)
 {
-    logger->result(
-        act, resBuildResult, nlohmann::json(KeyedBuildResult(result.second, DerivedPath::Opaque{storePath})));
+    logBuildResult(act, KeyedBuildResult(result.second, DerivedPath::Opaque{storePath}));
 
     return result;
 }
@@ -304,8 +303,15 @@ Goal::Co<PathSubstitutionGoal::SubstitutionResult> PathSubstitutionGoal::tryToRu
                 parentAct);
             PushActivity pact(act.id);
 
-            promise.set_value(
-                copyStorePath(*sub, *workerStore, subPath, repair, sub->config.isTrusted ? NoCheckSigs : CheckSigs));
+            try {
+                promise.set_value(copyStorePath(
+                    *sub, *workerStore, subPath, repair, sub->config.isTrusted ? NoCheckSigs : CheckSigs));
+            } catch (...) {
+                /* Record why the substitution failed, since `act`
+                   can't tell once it's destroyed by the rethrow. */
+                act.fail(std::current_exception());
+                throw;
+            }
         } catch (...) {
             promise.set_exception(std::current_exception());
         }

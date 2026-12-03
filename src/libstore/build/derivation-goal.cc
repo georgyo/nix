@@ -504,11 +504,10 @@ BuildResult DerivationGoal::success(BuildResult::Success::Status status, Unkeyed
             },
     };
 
-    logger->result(
+    logBuildResult(
         getCurActivity(),
-        resBuildResult,
-        nlohmann::json(KeyedBuildResult(
-            res, DerivedPath::Built{.drvPath = makeConstantStorePathRef(drvPath), .outputs = OutputsSpec::All{}})));
+        KeyedBuildResult(
+            res, DerivedPath::Built{.drvPath = makeConstantStorePathRef(drvPath), .outputs = OutputsSpec::All{}}));
 
     return res;
 }
@@ -525,11 +524,10 @@ BuildResult DerivationGoal::failure(BuildError ex)
 
     BuildResult res{.inner = std::move(ex)};
 
-    logger->result(
+    logBuildResult(
         getCurActivity(),
-        resBuildResult,
-        nlohmann::json(KeyedBuildResult(
-            res, DerivedPath::Built{.drvPath = makeConstantStorePathRef(drvPath), .outputs = OutputsSpec::All{}})));
+        KeyedBuildResult(
+            res, DerivedPath::Built{.drvPath = makeConstantStorePathRef(drvPath), .outputs = OutputsSpec::All{}}));
 
     return res;
 }

@@ -123,6 +123,7 @@ subdir('nix-meson-build-support/common')
 sources = files(
   'attr-path.cc',
   'attr-set.cc',
+  'counter.cc',
   'diagnose.cc',
   'eval-cache.cc',
   'eval-error.cc',
