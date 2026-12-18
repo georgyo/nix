@@ -1,8 +1,18 @@
+diff --git a/src/buffered-io.cc b/src/buffered-io.cc
+--- a/src/buffered-io.cc
++++ b/src/buffered-io.cc
+@@ -12,7 +12,6 @@
+ #include <nix/util/error.hh>
+ // NOLINTBEGIN(misc-header-include-cycle)
+ #include <nix/util/signals.hh>
+-#include <nix/util/signals-impl.hh>
+ // NOLINTEND(misc-header-include-cycle)
+ #include <string>
+ #include <string_view>
 diff --git a/src/cache-status-resolver.cc b/src/cache-status-resolver.cc
-index 878f256..f32c570 100644
 --- a/src/cache-status-resolver.cc
 +++ b/src/cache-status-resolver.cc
-@@ -210,7 +210,7 @@ auto CacheStatusResolver::missingOutputs(const nix::Derivation &derivation,
+@@ -210,7 +210,7 @@
      -> MissingOutputs {
      MissingOutputs result;
      for (const auto &[outputName, outputPathOpt] :
@@ -11,7 +21,7 @@ index 878f256..f32c570 100644
          if (!wantedOutputs.empty() && !wantedOutputs.contains(outputName)) {
              continue;
          }
-@@ -249,8 +249,10 @@ void CacheStatusResolver::visitDrv(Traversal *traversal,
+@@ -249,8 +249,10 @@
      /* Validity probes are cheap daemon lookups: recurse anyway so a single
       * queryValidPaths round covers the whole closure. */
      if (!outputs.complete) {
@@ -24,7 +34,7 @@ index 878f256..f32c570 100644
          }
          return;
      }
-@@ -270,8 +272,10 @@ void CacheStatusResolver::visitDrv(Traversal *traversal,
+@@ -270,8 +272,10 @@
          return;
      }
  
@@ -38,7 +48,6 @@ index 878f256..f32c570 100644
      /* Post-order: dependencies before their dependants. */
      traversal->neededBuilds.push_back(drvPath);
 diff --git a/src/constituents.cc b/src/constituents.cc
-index a8986f0..d3c2e66 100644
 --- a/src/constituents.cc
 +++ b/src/constituents.cc
 @@ -3,6 +3,7 @@
@@ -49,7 +58,7 @@ index a8986f0..d3c2e66 100644
  #include <nix/store/local-fs-store.hh>
  #include <nix/store/path.hh>
  #include <nix/util/error.hh>
-@@ -116,8 +117,10 @@ void addConstituents(nlohmann::json &job, nix::Derivation &drv,
+@@ -116,8 +117,10 @@
              std::string(jobs.find(childJobName)->second["drvPath"]));
          auto childDrv = store->readDerivation(childDrvPath);
          job["constituents"].push_back(store->printStorePath(childDrvPath));
@@ -62,7 +71,7 @@ index a8986f0..d3c2e66 100644
      }
  }
  
-@@ -126,7 +129,7 @@ void rewriteAndRegisterDrv(nlohmann::json &job, nix::Derivation &drv,
+@@ -126,7 +129,7 @@
                             const nix::ref<nix::Store> &store,
                             const std::filesystem::path &gcRootsDir) {
      // Reset outputs so fillInOutputPaths recomputes them
@@ -71,7 +80,7 @@ index a8986f0..d3c2e66 100644
      for (auto &[name, output] : drv.outputs) {
          if (std::holds_alternative<nix::DerivationOutput::InputAddressed>(
                  output.raw)) {
-@@ -134,7 +137,7 @@ void rewriteAndRegisterDrv(nlohmann::json &job, nix::Derivation &drv,
+@@ -134,7 +137,7 @@
              drv.env[name] = "";
          }
      }
@@ -81,7 +90,6 @@ index a8986f0..d3c2e66 100644
      auto newDrvPath = store->writeDerivation(drv);
      if (newDrvPath == drvPath) {
 diff --git a/src/drv.cc b/src/drv.cc
-index a1754ee..a7a30a9 100644
 --- a/src/drv.cc
 +++ b/src/drv.cc
 @@ -7,7 +7,7 @@
@@ -101,7 +109,7 @@ index a1754ee..a7a30a9 100644
  #include <set>
  #include <sstream>
  #include <string>
-@@ -95,21 +96,29 @@ auto queryMeta(nix::PackageInfo &packageInfo, nix::EvalState &state)
+@@ -95,21 +96,29 @@
      return meta_;
  }
  
@@ -138,7 +146,7 @@ index a1754ee..a7a30a9 100644
  /* The fields of a derivation that are printed in json form */
  auto Drv::fromPackageInfo(std::string &attrPath, nix::EvalState &state,
                            nix::PackageInfo &packageInfo, MyArgs &args,
-@@ -146,8 +155,9 @@ auto Drv::fromPackageInfo(std::string &attrPath, nix::EvalState &state,
+@@ -146,8 +155,9 @@
              if (args.showInputDrvs) {
                  result.inputDrvs = queryInputDrvs(drv);
              }
@@ -151,7 +159,6 @@ index a1754ee..a7a30a9 100644
                  std::optional(drvOptions.getRequiredSystemFeatures(drv));
              precise = true;
 diff --git a/src/drv.hh b/src/drv.hh
-index 12b5523..5e07621 100644
 --- a/src/drv.hh
 +++ b/src/drv.hh
 @@ -3,6 +3,7 @@
@@ -162,7 +169,7 @@ index 12b5523..5e07621 100644
  #include <nix/store/path.hh>
  #include <nix/util/json-impls.hh>
  #include <nix/util/types.hh>
-@@ -81,5 +82,12 @@ struct Drv {
+@@ -81,5 +82,12 @@
      bool operator==(const Drv &) const = default;
  };
  
@@ -176,7 +183,6 @@ index 12b5523..5e07621 100644
  JSON_IMPL(Constituents)
  JSON_IMPL(Drv)
 diff --git a/src/eval-args.cc b/src/eval-args.cc
-index f86f5c7..68da856 100644
 --- a/src/eval-args.cc
 +++ b/src/eval-args.cc
 @@ -9,6 +9,7 @@
@@ -187,7 +193,7 @@ index f86f5c7..68da856 100644
  #include <nix/main/common-args.hh>
  #include <nix/cmd/common-eval-args.hh>
  #include <nix/util/source-accessor.hh>
-@@ -209,9 +210,8 @@ MyArgs::MyArgs() : MixCommonArgs("nix-eval-jobs") {
+@@ -209,9 +210,8 @@
              }
              lockFlags.inputOverrides.insert_or_assign(
                  std::move(*path),
@@ -199,7 +205,7 @@ index f86f5c7..68da856 100644
          }},
      });
  
-@@ -222,10 +222,10 @@ MyArgs::MyArgs() : MixCommonArgs("nix-eval-jobs") {
+@@ -222,10 +222,10 @@
          .category = category,
          .labels = {"flake-lock-path"},
          .handler = {[&](const std::string &lockFilePath) -> void {
@@ -215,10 +221,9 @@ index f86f5c7..68da856 100644
          .completer = completePath,
      });
 diff --git a/src/eval-log.hh b/src/eval-log.hh
-index b599a0c..e41cd1a 100644
 --- a/src/eval-log.hh
 +++ b/src/eval-log.hh
-@@ -37,15 +37,21 @@ class EvalLogCapture : public nix::Logger {
+@@ -37,20 +37,25 @@
      void warn(const std::string &msg) noexcept override;
      void startActivity(nix::ActivityId act, nix::Verbosity lvl,
                         nix::ActivityType type, const std::string &text,
@@ -228,7 +233,7 @@ index b599a0c..e41cd1a 100644
          inner->startActivity(act, lvl, type, text, fields, parent);
      }
 +    void startActivity(nix::ActivityId act, nix::Verbosity lvl,
-+                       std::string_view name, ActivityMetadata metadata,
++                       std::string_view name, Metadata metadata,
 +                       std::string_view text,
 +                       nix::ActivityId parent) noexcept override {
 +        inner->startActivity(act, lvl, name, metadata, text, parent);
@@ -241,12 +246,18 @@ index b599a0c..e41cd1a 100644
 +                std::span<const Field> fields) noexcept override {
          inner->result(act, type, fields);
      }
-     void result(nix::ActivityId act, nix::ResultType type,
+-    void result(nix::ActivityId act, nix::ResultType type,
+-                const nlohmann::json &json) noexcept override {
+-        inner->result(act, type, json);
++    void result(nix::ActivityId act, Metadata fields) noexcept override {
++        inner->result(act, fields);
+     }
+     void writeToStdout(std::string_view data) override {
+         inner->writeToStdout(data);
 diff --git a/src/worker.cc b/src/worker.cc
-index 6d99adb..0dc41d9 100644
 --- a/src/worker.cc
 +++ b/src/worker.cc
-@@ -73,8 +73,9 @@ auto showError(const nix::ErrorInfo &err) -> std::string {
+@@ -73,8 +73,9 @@
      return msg;
  }
  
@@ -258,7 +269,7 @@ index 6d99adb..0dc41d9 100644
      nix::Value vTop;
  
      if (args.fromArgs) {
-@@ -96,18 +97,15 @@ auto evaluateFlake(const nix::ref<nix::EvalState> &state, const MyArgs &args)
+@@ -96,18 +97,15 @@
      -> nix::Value * {
      auto [flakeRef, fragment, outputSpec] =
          nix::parseFlakeRefWithFragmentAndExtendedOutputsSpec(
@@ -280,7 +291,7 @@ index 6d99adb..0dc41d9 100644
      }
  
      nix::InstallableFlake flake{{},        state,      std::move(flakeRef),
-@@ -122,7 +120,7 @@ auto evaluateFlake(const nix::ref<nix::EvalState> &state, const MyArgs &args)
+@@ -122,7 +120,7 @@
          return value;
      }
      // Fragment specified, use normal evaluation
@@ -289,7 +300,7 @@ index 6d99adb..0dc41d9 100644
  }
  
  auto forceBoolAttr(nix::EvalState &state, nix::Value *value,
-@@ -275,7 +273,7 @@ auto processDerivation(nix::EvalState &state, nix::Value *value,
+@@ -275,7 +273,7 @@
  }
  
  auto initializeRootValue(const nix::ref<nix::EvalState> &state,
@@ -298,7 +309,7 @@ index 6d99adb..0dc41d9 100644
      -> nix::Value * {
      nix::Value *vEvaluated =
          args.flake ? evaluateFlake(state, args)
-@@ -306,7 +304,7 @@ auto shouldRestart(const MyArgs &args) -> bool {
+@@ -306,7 +304,7 @@
  
  struct Evaluator {
      nix::EvalState &state;
@@ -307,7 +318,7 @@ index 6d99adb..0dc41d9 100644
      nix::Value *vRoot;
      MyArgs &args;
      EvalLogCapture &logCapture;
-@@ -431,8 +429,7 @@ auto prefetchFlake(MyArgs &args) -> std::optional<std::string> {
+@@ -431,8 +429,7 @@
          store.get_ptr());
      auto [flakeRef, fragment, outputSpec] =
          nix::parseFlakeRefWithFragmentAndExtendedOutputsSpec(
@@ -317,7 +328,7 @@ index 6d99adb..0dc41d9 100644
      auto locked = nix::flake::lockFlake(nix::flakeSettings, *state, flakeRef,
                                          args.lockFlags);
  
-@@ -480,7 +477,7 @@ void worker(
+@@ -480,7 +477,7 @@
      auto state = nix::make_ref<nix::EvalState>(
          args.lookupPath, evalStore, nix::fetchSettings, nix::evalSettings,
          store.get_ptr());

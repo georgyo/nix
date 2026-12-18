@@ -259,7 +259,10 @@
           # TODO probably should be `nix-cli`
           nix = nixComponentsFor.${system}.native.nix-everything;
           default = nixComponentsFor.${system}.native.nix-everything;
-          nix-eval-jobs = nixpkgsFor.${system}.native.callPackage ./packaging/nix-eval-jobs.nix {
+          # Called from Nix's own scope so that it gets the same
+          # dependencies as Nix (e.g. Boost 1.93, which Nix's headers
+          # require), not Nixpkgs' defaults.
+          nix-eval-jobs = nixComponentsFor.${system}.native.callPackage ./packaging/nix-eval-jobs.nix {
             nixComponents = nixComponentsFor.${system}.native;
           };
           # nix-fast-build from Nixpkgs, running the nix-eval-jobs and Nix above.
