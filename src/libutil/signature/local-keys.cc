@@ -326,7 +326,8 @@ struct Ed25519SecretKey : SecretKey
         if (EVP_PKEY_get_raw_public_key(pkey.get(), sk.data() + skLen, &pkLen) != 1 || pkLen != ed25519PublicKeyBytes)
             throw Error("extracting the public Ed25519 key failed");
 
-        return std::make_unique<Ed25519SecretKey>(name, std::string(reinterpret_cast<const char *>(sk.data()), sk.size()));
+        return std::make_unique<Ed25519SecretKey>(
+            name, std::string(reinterpret_cast<const char *>(sk.data()), sk.size()));
     }
 
     Signature signDetached(std::string_view data) const override

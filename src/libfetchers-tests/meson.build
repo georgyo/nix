@@ -61,8 +61,8 @@ sources = files(
   'merkle-tar-adapter.cc',
   'nix_api_fetchers.cc',
   'public-key.cc',
-  'tarball-cache.cc',
   'registry.cc',
+  'tarball-cache.cc',
 )
 
 include_dirs = [ include_directories('.') ]

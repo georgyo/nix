@@ -241,18 +241,19 @@ scope: {
     # TODO Before the next Nix release, upstream `boost193` (the final
     # 1.93.0) to Nixpkgs and use `pkgs.boost193` instead of this.
     pkgs.callPackage (pkgs.path + "/pkgs/development/libraries/boost/generic.nix") {
-      boost-build = (pkgs.buildPackages.boost-build.override {
-        useBoost = self;
-      }).overrideAttrs
-        {
-          # With `useBoost`, b2 is built from the Boost source, and the
-          # nixpkgs we pin (26.05) then applies `fix-clang-target.patch`
-          # to it. That patch doesn't apply to 1.93, which moved the
-          # `--target=` flags it removes into a `set-triple` rule. Drop
-          # it, as nixpkgs 26.11 (which upstream builds this against)
-          # does for `boost-build` altogether.
-          patches = [ ];
-        };
+      boost-build =
+        (pkgs.buildPackages.boost-build.override {
+          useBoost = self;
+        }).overrideAttrs
+          {
+            # With `useBoost`, b2 is built from the Boost source, and the
+            # nixpkgs we pin (26.05) then applies `fix-clang-target.patch`
+            # to it. That patch doesn't apply to 1.93, which moved the
+            # `--target=` flags it removes into a `set-triple` rule. Drop
+            # it, as nixpkgs 26.11 (which upstream builds this against)
+            # does for `boost-build` altogether.
+            patches = [ ];
+          };
       version = "1.93.0";
       src = pkgs.fetchurl {
         url = "https://archives.boost.io/beta/1.93.0.beta1/source/boost_1_93_0_b1.tar.bz2";

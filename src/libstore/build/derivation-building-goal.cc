@@ -1048,7 +1048,8 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
             .status = BuildResult::Success::Built,
             .builtOutputs = std::move(builtOutputs),
         },
-        buildLog->act->id, timings);
+        buildLog->act->id,
+        timings);
 #endif
 }
 
@@ -1240,22 +1241,21 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
                already be created, so we don't need to create it again. */
             auto callbacks =
                 std::make_shared<DerivationBuildingGoalCallbacks>(*this, openLogFile, closeLogFile, buildLog);
-            builder = localBuildCap.externalBuilder
-                          ?
+            builder = localBuildCap.externalBuilder ?
 #ifdef _WIN32
-                          /* No external-builder support on Windows yet. */
+                                                    /* No external-builder support on Windows yet. */
                           throw UnimplementedError("external builders are not yet supported on Windows")
 #else
-                          makeExternalDerivationBuilder(
-                              makeBuildingStoreFromLocalStore(localBuildCap.localStore),
-                              std::move(callbacks),
-                              std::move(params),
-                              *localBuildCap.externalBuilder)
+                                                    makeExternalDerivationBuilder(
+                                                        makeBuildingStoreFromLocalStore(localBuildCap.localStore),
+                                                        std::move(callbacks),
+                                                        std::move(params),
+                                                        *localBuildCap.externalBuilder)
 #endif
-                          : makeDerivationBuilder(
-                                makeBuildingStoreFromLocalStore(localBuildCap.localStore),
-                                std::move(callbacks),
-                                std::move(params));
+                                                    : makeDerivationBuilder(
+                                                          makeBuildingStoreFromLocalStore(localBuildCap.localStore),
+                                                          std::move(callbacks),
+                                                          std::move(params));
         }
 
         auto builderOutFd = builder->startBuild();
@@ -1316,7 +1316,8 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
                     diskFull ? "\nnote: build failure may have been caused by lack of free disk space" : "",
                 },
                 *buildLog),
-            buildLog->act->id, timings);
+            buildLog->act->id,
+            timings);
     }
 
     SingleDrvOutputs builtOutputs;
@@ -1375,7 +1376,8 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
                 .builtOutputs = std::move(builtOutputs),
                 .provenance = provenance,
             },
-            buildLog->act->id, timings);
+            buildLog->act->id,
+            timings);
     }
 }
 
