@@ -43,11 +43,6 @@ in
     libs = [ "-lboost_url" ];
   }
   {
-    prefix = "boost/container";
-    pkg = deps.boost;
-    libs = [ "-lboost_container" ];
-  }
-  {
     prefix = "boost/";
     pkg = deps.boost;
   }

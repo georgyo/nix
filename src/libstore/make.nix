@@ -63,6 +63,7 @@ nixMake.mkComponent {
       HAVE_EMBEDDED_SANDBOX_SHELL = 0;
       # Only checked for (and so only defined) on Linux.
       HAVE_LANDLOCK = if isLinux then 1 else null;
+      HAVE_MOUNT_SETATTR = onLinux;
       HAVE_MOVE_MOUNT = onLinux;
       HAVE_OPEN_TREE = onLinux;
       HAVE_POSIX_FALLOCATE = onLinux;
