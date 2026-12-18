@@ -10,6 +10,7 @@
 
 #include <nlohmann/json.hpp>
 #include <array>
+#include <optional>
 
 namespace nix {
 
@@ -78,8 +79,13 @@ Goal::Co<BuildResult> StoreObjectSubstitutionGoal::substitute(RepairFlag repair,
     /* Covers the lifetime of this goal, including querying
        substituters and the actual substitution. Note that the
        progress bar only shows the `actSubstitute` activity, which
-       denotes that the actual substitution is happening. */
-    Activity act(
+       denotes that the actual substitution is happening. This is an
+       `optional` so that it can be stopped before throwing the
+       final failure below; otherwise the OpenTelemetry logger would
+       mark the span as failed by an exception even when there is
+       simply no substituter for the path, which isn't an error. */
+    std::optional<Activity> act;
+    act.emplace(
         *logger,
         lvlDebug,
         "SubstitutionGoal",
@@ -115,7 +121,7 @@ Goal::Co<BuildResult> StoreObjectSubstitutionGoal::substitute(RepairFlag repair,
                 [&act, sub, path = subPath.value_or(storePath)](auto cb) {
                     /* Note: narrowly scoped so that the `PushActivity`
                        does not extend across a suspension point. */
-                    PushActivity pact(act.id);
+                    PushActivity pact(act->id);
                     sub->queryPathInfo(path, std::move(cb));
                 });
         } catch (InvalidPath &) {
@@ -198,7 +204,7 @@ Goal::Co<BuildResult> StoreObjectSubstitutionGoal::substitute(RepairFlag repair,
             std::move(maintainExpectedNar),
             std::move(maintainExpectedDownload),
             maintainExpectedSubstitutions,
-            act.id,
+            act->id,
             provenance);
         if (res == SubstitutionResult::Ok)
             co_return BuildResult{
@@ -216,7 +222,7 @@ Goal::Co<BuildResult> StoreObjectSubstitutionGoal::substitute(RepairFlag repair,
     auto search = co_await findFromSubstituters<std::optional<BuildResult>>(worker, worker.getSubstituters(), attempt);
 
     if (search.found)
-        co_return reportResult(std::move(*search.found), act.id);
+        co_return reportResult(std::move(*search.found), act->id);
 
     /* A substituter that could not even be asked counts as a failed one,
        just like one that had the path but failed to deliver it. */
@@ -230,21 +236,23 @@ Goal::Co<BuildResult> StoreObjectSubstitutionGoal::substitute(RepairFlag repair,
     /* Also to account for the expected sizes the last attempt released. */
     worker.updateProgress();
 
-    auto failure = substituterFailed
-                       ? BuildResult::Failure{{
-                             .status = BuildResult::Failure::TransientFailure,
-                             .msg = HintFmt(
-                                 "some substituters failed to provide path '%s' (usually happens due to networking issues)",
-                                 worker.store.printStorePath(storePath)),
-                         }}
-                       : BuildResult::Failure{{
-                             .status = BuildResult::Failure::NoSubstituters,
-                             .msg = HintFmt(
-                                 "path '%s' is required, but there is no substituter that can build it",
-                                 worker.store.printStorePath(storePath)),
-                         }};
+    auto failure =
+        substituterFailed
+            ? BuildResult::Failure{{
+                  .status = BuildResult::Failure::TransientFailure,
+                  .msg = HintFmt(
+                      "some substituters failed to provide path '%s' (usually happens due to networking issues)",
+                      worker.store.printStorePath(storePath)),
+              }}
+            : BuildResult::Failure{{
+                  .status = BuildResult::Failure::NoSubstituters,
+                  .msg = HintFmt(
+                      "path '%s' is required, but there is no substituter that can build it",
+                      worker.store.printStorePath(storePath)),
+              }};
 
-    reportResult(BuildResult{.inner = failure}, act.id);
+    reportResult(BuildResult{.inner = failure}, act->id);
+    act.reset();
 
     throw failure;
 }
@@ -290,8 +298,7 @@ Goal::Co<SubstitutionResult> tryToRun(
 
     try {
         co_await runBlocking(
-            worker.getSubstitutionThreadPool(),
-            [&worker, &provenance, storePath, subPath, sub, repair, parentAct] {
+            worker.getSubstitutionThreadPool(), [&worker, &provenance, storePath, subPath, sub, repair, parentAct] {
                 Activity act(
                     *logger,
                     actSubstitute,

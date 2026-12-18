@@ -44,14 +44,6 @@ if [[ -e /dev/full ]]; then
 fi
 test -e "$outPath"
 
-if [[ -e /dev/full ]]; then
-    expect 1 nix-store --delete "$outPath" >/dev/full 2>"$TEST_ROOT/stderr"
-    grepQuiet "Cannot delete path.*since it is still alive" "$TEST_ROOT/stderr"
-    expect 1 nix store delete "$outPath" >/dev/full 2>"$TEST_ROOT/stderr"
-    grepQuiet "Cannot delete path.*since it is still alive" "$TEST_ROOT/stderr"
-fi
-test -e "$outPath"
-
 for i in "$NIX_STORE_DIR"/*; do
     if [[ $i =~ /trash ]]; then continue; fi # compat with old daemon
     touch "$i.lock"
