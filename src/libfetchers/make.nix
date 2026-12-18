@@ -31,12 +31,5 @@ nixMake.mkComponent {
     };
   };
 
-  configHeaders = {
-    "fetchers-config-private.hh" = {
-      GIT_PROGRAM = "git";
-      HG_PROGRAM = "hg";
-    };
-  };
-
   linkFlags = nixMake.wrapAssertFailFlags;
 }
