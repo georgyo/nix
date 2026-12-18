@@ -312,7 +312,7 @@ public:
         HashAlgorithm hashAlgo,
         const StorePathSet & references,
         RepairFlag repair,
-        std::shared_ptr<const Provenance> provenance = nullptr) override;
+        std::shared_ptr<const Provenance> provenance) override;
 
     // Designed to be used from RestrictedStore,
     // allows filtering the references while scanning.
@@ -326,7 +326,7 @@ public:
         const StorePathSet & references,
         RepairFlag repair,
         bool filterReferences,
-        std::shared_ptr<const Provenance> provenance = nullptr);
+        std::shared_ptr<const Provenance> provenance);
 
     void addTempRoots(const StorePathSet & paths, bool skipIfSlow) override;
 

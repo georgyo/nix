@@ -93,7 +93,8 @@ DerivationBuilderUnique makeWasiDerivationBuilder(
     std::shared_ptr<DerivationBuilderCallbacks> miscMethods,
     DerivationBuilderParams params)
 {
-    return DerivationBuilderUnique(new WasiDerivationBuilder(store, std::move(miscMethods), std::move(params)));
+    return DerivationBuilderUnique(
+        new WasiDerivationBuilder(std::move(store), std::move(miscMethods), std::move(params)));
 }
 
 } // namespace nix

@@ -21,6 +21,9 @@ enum struct RecursiveFlag {
 /**
  * Serve a client on the given file descriptors.
  *
+ * @param builder The builder used for build operations. If null, the
+ * store's own builder is used.
+ *
  * @param setupTelemetry Called once after the handshake and logger
  * setup, with the W3C `traceparent` string received from the client
  * (empty if the client sent none or the protocol feature was not

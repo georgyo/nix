@@ -100,10 +100,10 @@ void RemoteStore::initConnection(Connection & conn)
             // Adding is easier than removing.
             auto localVersion = WorkerProto::latest;
             localVersion.features.insert(std::string{WorkerProto::featureDisableSetOptions});
-            if (!experimentalFeatureSettings.isEnabled(Xp::Provenance))
-                localVersion.features.erase(std::string(WorkerProto::featureProvenance));
             localVersion.features.insert(std::string{WorkerProto::featureAddToStoreScanning});
             localVersion.features.insert(std::string{WorkerProto::featureSubmitOutput});
+            if (!experimentalFeatureSettings.isEnabled(Xp::Provenance))
+                localVersion.features.erase(std::string(WorkerProto::featureProvenance));
 
             conn.protoVersion = WorkerProto::BasicClientConnection::handshake(conn.to, tee, localVersion);
             if (conn.protoVersion.number < WorkerProto::minimum.number)
@@ -869,22 +869,20 @@ void RemoteStore::addTempRoots(const StorePathSet & paths, bool skipIfSlow)
 
     auto conn(getConnection());
 
+    /* Temp roots persist for the duration of the connection, so skip
+       the paths that have already been pinned on it. */
+    StorePathSet todo;
+    for (auto & path : paths)
+        if (!conn->tempRootsPinned.get(path))
+            todo.insert(path);
+    if (todo.empty())
+        return;
+
     if (conn->protoVersion.features.contains(WorkerProto::featureAddTempRoots)) {
-        StorePathSet newPaths;
-        for (auto & path : paths)
-            if (!conn->tempRootsPinned.get(path))
-                newPaths.insert(path);
-
-        if (newPaths.empty())
-            return;
-
         conn->startOp(WorkerProto::Op::AddTempRoots);
-        WorkerProto::write(*this, *conn, newPaths);
+        WorkerProto::write(*this, *conn, todo);
         conn.processStderr();
         readInt(conn->from);
-
-        for (auto & path : newPaths)
-            conn->tempRootsPinned.upsert(path, {});
     } else {
         if (skipIfSlow)
             return;
@@ -892,9 +890,12 @@ void RemoteStore::addTempRoots(const StorePathSet & paths, bool skipIfSlow)
            operation. Note that this is very slow for large sets of
            paths on high-latency links, due to a network round-trip per
            path. */
-        for (auto & path : paths)
+        for (auto & path : todo)
             conn->addTempRoot(*this, &conn.daemonException, path);
     }
+
+    for (auto & path : todo)
+        conn->tempRootsPinned.upsert(path, {});
 }
 
 void RemoteStore::addTempRoot(const StorePath & path)

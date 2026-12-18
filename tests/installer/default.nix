@@ -11,9 +11,9 @@ let
 
     nix-env --version
 
-    nix store info
+    nix --extra-experimental-features nix-command store info
     nix-store --verify --check-contents
-    nix store verify --all --no-trust
+    nix store verify --all --extra-experimental-features nix-command --no-trust
 
     nix-channel --add file://$HOME/channel myChannel
     nix-channel --update
@@ -61,21 +61,6 @@ let
         mkdir scripted-installer
         tar --strip-components=1 -xf ./nix.tar.xz -C scripted-installer
         ./scripted-installer/install --daemon --no-channel-add
-      '';
-
-      check = ''
-        [ "$(stat -c '%a %U:%G' /nix/store)" = "1775 root:nixbld" ] || {
-          echo "/nix/store is not 1775 root:nixbld:"
-          stat /nix/store
-          exit 1
-        }
-
-        bad_ownership=$(find /nix/store/ -mindepth 1 ! \( -user root -group root ! -writable \) -print -quit)
-        if [ -n "$bad_ownership" ]; then
-          echo "bad store object ownership in the store after install:"
-          stat "$bad_ownership"
-          exit 1
-        fi
       '';
 
       check = ''

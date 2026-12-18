@@ -13,6 +13,7 @@
 #include "nix/util/topo-sort.hh"
 #include "nix/util/thread-pool.hh"
 #include "nix/util/util.hh"
+#include "nix/util/environment-variables.hh"
 #include "nix/util/finally.hh"
 #include "nix/util/compression.hh"
 #include "nix/util/signals.hh"
@@ -1187,14 +1188,16 @@ static bool existsAndIsOwnedBySelf(const std::filesystem::path & path)
 
 /**
  * Move a path that was restored in a temporary directory in the store to its
- * final location. The caller must canonicalise `realPath` afterwards, since
- * the fallback below doesn't preserve permissions.
+ * final location. `tempPath` must have been restored using `hooks`
+ * (see `makeCanonicalisingRestoreHooks()`), which are also applied by the
+ * copying fallback below, so the result has canonical metadata either way.
  */
 static void moveTempPathIntoStore(
     const std::filesystem::path & tempPath, const std::filesystem::path & realPath, RestoreSinkHooks * hooks)
 {
     try {
-        /* movePath and not renameFile because at this point the top-level directory is read-only. */
+        /* movePath and not renameFile because at this point the top-level directory is
+           read-only. */
         movePath(tempPath, realPath);
     } catch (const SystemError & e) {
         if (!e.is(std::errc::cross_device_link))
@@ -1234,6 +1237,7 @@ void LocalStore::doAddToStore(const ValidPathInfo & info, Source & source, Repai
     HashSink hashSink(HashAlgorithm::SHA256);
 
     TeeSource wrapperSource{source, hashSink};
+
     auto canonicalisingRestoreHooks = makeCanonicalisingRestoreHooks(NIX_WHEN_SUPPORT_ACLS2(localSettings.ignoredAcls));
 
     RestoreSink restoreSink{
@@ -1296,7 +1300,7 @@ void LocalStore::doAddToStore(const ValidPathInfo & info, Source & source, Repai
     }
 
     /* Now that the content address / signed NAR contents is checked, we can move the path into place.
-       TODO: We should use atomic exchange (RENAME_EXCHANGE and renamex_np with RENAME_SWAP) if possible. */
+        TODO: We should use atomic exchange (RENAME_EXCHANGE and renamex_np with RENAME_SWAP) if possible. */
 
     /* The contents are about to change, so a previous unpacking can't be reused. */
     deletePath(unpackedMarkerFor(realPath));
@@ -1514,7 +1518,8 @@ StorePath LocalStore::addToStoreFromDump(
     RepairFlag repair,
     std::shared_ptr<const Provenance> provenance)
 {
-    return addToStoreFromDump(source0, name, dumpMethod, hashMethod, hashAlgo, references, repair, false, provenance);
+    return addToStoreFromDump(
+        source0, name, dumpMethod, hashMethod, hashAlgo, references, repair, false, std::move(provenance));
 }
 
 StorePath LocalStore::addToStoreFromDump(
@@ -1873,12 +1878,26 @@ LocalStore::VerificationResult LocalStore::verifyAllValidPaths(RepairFlag repair
             storePathsInStoreDir.insert(std::move(*storePath));
     }
 
+    /* Synchronisation points for testing, see
+       tests/functional/verify-concurrent-add.sh. */
+    if (auto p = getEnv("_NIX_TEST_VERIFY_SYNC_1"))
+        writeFile(*p, "");
+    if (auto p = getEnv("_NIX_TEST_VERIFY_SYNC_2"))
+        readFile(*p);
+
     /* Check whether all valid paths actually exist. */
     printInfo("checking path existence...");
 
     StorePathSet done;
 
-    auto existsInStoreDir = [&](const StorePath & storePath) { return storePathsInStoreDir.count(storePath); };
+    /* The scan above is not a snapshot. A path that was added while it
+       ran (its file created, then registered) can be missing from it and
+       still be in the query below, so check such a path on disk before
+       treating it as gone. The GC lock keeps the garbage collector from
+       deleting paths meanwhile. */
+    auto existsInStoreDir = [&](const StorePath & storePath) {
+        return storePathsInStoreDir.count(storePath) || pathExists(config->realStoreDir.get() / storePath.to_string());
+    };
 
     bool errors = false;
     StorePathSet validPaths;

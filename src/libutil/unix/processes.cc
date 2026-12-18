@@ -93,8 +93,6 @@ int Pid::kill(bool allowInterrupts)
 
     std::atomic<bool> killed = false;
 
-    using namespace std::chrono_literals;
-
     std::thread killThread;
 
     /* Make sure that the thread is joined even if `wait()` throws
@@ -109,6 +107,8 @@ int Pid::kill(bool allowInterrupts)
     /* Note: the thread must not use `pid`, since `wait()` sets it to
        -1 when the child has exited. */
     pid_t target = separatePG ? -pid : pid;
+
+    using namespace std::chrono_literals;
 
     if (killTimeout > 0ms && killSignal != SIGKILL)
         killThread = std::thread([&, target]() {
@@ -159,7 +159,7 @@ int Pid::wait(bool allowInterrupts)
 
 bool Pid::isAlive()
 {
-    assert(pid != unix::INVALID_PID);
+    assert(pid != -1);
     pid_t res = waitpid(pid, nullptr, WNOHANG);
     if (res == 0)
         return true;
@@ -315,6 +315,7 @@ pid_t startProcess(fun<void()> processMain, const ProcessOptions & options)
             } catch (...) {
             }
         }
+
         unsigned int exitCode = 1;
 
         auto handleException = [&](const std::exception & e) {

@@ -302,15 +302,11 @@ rec {
 
       nixpkgsLibTestsLazy = forAllSystems (
         system:
-        let
-          components = nixComponentsFor.${system}.native;
-          pkgs = components._pkgs;
-        in
         lib.overrideDerivation
           (import (nixpkgs + "/lib/tests/test-with-nix.nix") {
-            inherit (pkgs) lib;
-            inherit pkgs;
-            nix = components.nix-cli;
+            lib = nixpkgsFor.${system}.native.lib;
+            nix = self.packages.${system}.nix-cli;
+            pkgs = nixpkgsFor.${system}.native;
           })
           (_: {
             "NIX_CONFIG" = "lazy-trees = true";
@@ -335,10 +331,10 @@ rec {
           __structuredAttrs = true;
           strictDeps = true;
           againstSelf = testNixVersions components components.nix-cli;
-          #againstCurrentLatest = testNixVersions components pkgs.nixVersions.latest;
           # Disabled because the latest stable version doesn't handle
           # `NIX_DAEMON_SOCKET_PATH` which is required for the tests to work
-          #againstLatestStable = testNixVersions components pkgs.nixVersions.stable;
+          # againstCurrentLatest = testNixVersions components pkgs.nixVersions.latest;
+          # againstLatestStable = testNixVersions components pkgs.nixVersions.stable;
         } "touch $out"
       );
     };

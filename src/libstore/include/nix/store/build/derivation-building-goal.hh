@@ -59,14 +59,6 @@ private:
 
     std::unique_ptr<MaintainCount<uint64_t>> mcRunningBuilds;
 
-    /**
-     * The `actBuild` activity of the current (local or remote) build,
-     * if any. It is kept alive until `init()` has reported the
-     * build result on it (cf. `logBuildResult()`), so that the result
-     * is attached to the build's span rather than to activity 0.
-     */
-    std::shared_ptr<Activity> buildAct;
-
     std::string key() override;
 
     struct LocalBuildCapability
@@ -119,6 +111,18 @@ private:
      * 'SingleDrvOutputs' structure containing the valid outputs.
      */
     std::pair<bool, SingleDrvOutputs> checkPathValidity(std::map<std::string, InitialOutput> & initialOutputs);
+
+    /**
+     * Whether the result of this goal has been reported using `reportResult()`.
+     */
+    bool resultReported = false;
+
+    /**
+     * Report `result` as the outcome of this goal on the activity `act` (see `logBuildResult()`), and
+     * return it. This has to be done by the build stages, rather than by `init()`, since the activity of a
+     * build ends when its stage returns.
+     */
+    Result reportResult(Result result, ActivityId act);
 
     BuildError fixupBuilderFailureErrorMessage(BuilderFailureError msg, BuildLog & buildLog);
 

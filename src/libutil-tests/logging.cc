@@ -5,6 +5,8 @@
 #include "nix/util/system-error.hh"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
+#include <regex>
 
 namespace nix {
 
@@ -462,11 +464,6 @@ TEST_P(JSONLogMessageCharacterisationTest, writesExpectedLogs)
     Finally restoreLogger([oldLogger = logger] { logger = oldLogger; });
     logger = jsonLogger.get();
 
-    /* The JSON logger includes the session ID in every message, so make it deterministic. */
-    Finally restoreSessionId(
-        [oldSessionId = loggerSettings.sessionId.get()] { loggerSettings.sessionId = oldSessionId; });
-    loggerSettings.sessionId = "00000000-0000-0000-0000-000000000000";
-
     Activity act(
         *logger,
         lvlVomit,
@@ -489,7 +486,12 @@ TEST_P(JSONLogMessageCharacterisationTest, writesExpectedLogs)
 
     ASSERT_TRUE(seek(tempFile.get(), 0, SEEK_SET));
 
-    writeTest(testStem + ".log", [expected = readFile(tempFile.get())]() -> std::string { return expected; });
+    /* Determinate Nix: the JSON logger adds a random session ID (`sid`) to every message. Strip it, so
+       that the output is deterministic (and the golden masters are the same as upstream's). */
+    static const std::regex sidRegex(R"re(,"sid":"[^"]*"|"sid":"[^"]*",)re");
+    auto got = std::regex_replace(readFile(tempFile.get()), sidRegex, "");
+
+    writeTest(testStem + ".log", [expected = std::move(got)]() -> std::string { return expected; });
 }
 
 INSTANTIATE_TEST_SUITE_P(

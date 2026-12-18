@@ -188,7 +188,7 @@ Goal::Co<DerivationTrampolineGoal::Result> DerivationTrampolineGoal::haveDerivat
 
     /* Short-circuit `builtin:substitute`. Since these are never actually built, just create substitution goals for the
      * outputs. */
-    if (derivation::type(drv) == derivation::Type::Substituted{}) {
+    if (type(drv) == derivation::Type::Substituted{}) {
         struct OutputGoal
         {
             OutputName outputName;
@@ -232,8 +232,7 @@ Goal::Co<DerivationTrampolineGoal::Result> DerivationTrampolineGoal::haveDerivat
                             "failed to substitute outputs of '%s': %s",
                             worker.store.printStorePath(drvPath),
                             concatStringsSep(", ", quoteStrings(failedPaths))),
-                    }},
-                },
+                    }}},
             };
         }
 

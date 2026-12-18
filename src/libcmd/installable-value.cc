@@ -16,7 +16,7 @@ ref<eval_cache::AttrCursor> InstallableValue::getCursor(EvalState & state, AutoC
 {
     /* Although getCursors should return at least one element, in case it doesn't,
        bound check to avoid an undefined behavior for vector[0] */
-    return getCursors(state, autoCall).at(0);
+    return getCursors(state, autoCall, true).at(0);
 }
 
 static UsageError nonValueInstallable(Installable & installable)

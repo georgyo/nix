@@ -11,7 +11,7 @@
 
 let
   inherit (pkgs) lib;
-  inherit (nixMake.hostPlatform) isDarwin isLinux;
+  inherit (nixMake.hostPlatform) isLinux isDarwin;
 
   tests = nixMake.mkComponent {
     name = "determinate-nix-util-tests";
@@ -26,17 +26,15 @@ let
 
     root = ./.;
 
-    # The fuzz harnesses (Meson option `fuzzers`, off by default), and the
-    # Darwin- and Linux-only tests elsewhere. libnixutil only interposes
-    # __cxa_throw on Linux (see src/libutil/make.nix).
+    # libnixutil only interposes __cxa_throw on Linux (see
+    # src/libutil/make.nix).
+    # The fuzzing harnesses are separate executables.
+    # Meson only builds darwin/ on macOS.
     excludeSources = [
       "fuzz"
     ]
-    ++ lib.optional (!isDarwin) "darwin"
-    ++ lib.optionals (!isLinux) [
-      "linux"
-      "cxa-throw.cc"
-    ];
+    ++ lib.optional (!isLinux) "cxa-throw.cc"
+    ++ lib.optional (!isDarwin) "darwin";
 
     includeDirs = [ "" ];
 
@@ -74,8 +72,7 @@ tests
     };
   }
   # Run the same tests with newer syscalls disabled via seccomp, to
-  # exercise fallback paths (iterative openat for openat2, /proc/self/fd
-  # for fchmodat2). Linux only, as in Meson.
+  # exercise fallback paths. Linux only, as in Meson.
   // lib.optionalAttrs isLinux {
     run-without-new-syscalls = nixMake.runTest {
       name = "${tests.name}-run-without-new-syscalls";
@@ -85,6 +82,10 @@ tests
         "openat2"
         "--syscall"
         "fchmodat2"
+        "--syscall"
+        "close_range"
+        "--syscall"
+        "copy_file_range"
         "--"
         exe
       ];

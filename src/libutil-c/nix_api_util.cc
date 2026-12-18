@@ -76,12 +76,10 @@ public:
     {
         if (!vtable.result_string)
             return;
-        if (fields.empty())
+        if (fields.empty() || !std::get_if<std::string>(&fields[0]))
             return;
-        auto * s = std::get_if<std::string>(&fields[0]);
-        if (!s)
-            return;
-        vtable.result_string(userdata, act, static_cast<nix_result_type>(type), s->c_str());
+        vtable.result_string(
+            userdata, act, static_cast<nix_result_type>(type), std::get<std::string>(fields[0]).c_str());
     }
 
     virtual void anchor();

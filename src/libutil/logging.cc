@@ -20,6 +20,7 @@
 #include <boost/uuid/uuid.hpp>
 #include <boost/uuid/time_generator_v7.hpp>
 #include <boost/uuid/uuid_io.hpp>
+
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -592,7 +593,7 @@ try {
 
     if (action == "start"sv) {
         auto rawType = getUnsigned(valueAt(json, "type"sv));
-        if (rawType != actUnknown && (rawType < actCopyPath || rawType > actLast) && rawType != actStringly)
+        if (!isKnownActivityType(rawType))
             throw Error("unknown activity type %d", rawType);
         auto type = static_cast<ActivityType>(rawType);
         if (trusted || type == actFileTransfer) {
@@ -616,11 +617,11 @@ try {
         ActivityId id = getUnsigned(valueAt(json, "id"sv));
         auto i = activities.find(id);
         auto rawType = getUnsigned(valueAt(json, "type"sv));
-        if ((rawType < resFileLinked || rawType > resLast) && rawType != resStringly)
+        if (!isKnownResultType(rawType))
             throw Error("unknown result type %d", rawType);
         if (rawType == resStringly) {
-            /* The keys and the non-scalar values are passed by
-               reference into `rawJson`, which outlives the call. */
+            /* A field-only result. Other JSON values are passed by
+               reference into `json`, which outlives the call. */
             auto & payload = getObject(valueAt(json, "payload"sv));
             std::vector<std::pair<std::string_view, Logger::Field>> fields;
             fields.reserve(payload.size());

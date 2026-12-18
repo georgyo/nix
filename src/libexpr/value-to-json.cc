@@ -55,7 +55,7 @@ json printValueAsJSON(
 
         case nAttrs: {
             state.peelToStringOutPath(
-                pos, v, /*checkToStringReturn=*/true, [&](Value * peeled, bool cameThroughToString) {
+                pos, v, /*checkToStringReturn=*/true, [&](Value * peeled, bool cameThroughToString) -> void {
                     if (peeled->type() != nAttrs) {
                         // Historical quirk preserved here for reproducibility:
                         // In some coercions, Nix would coerce paths to a raw string

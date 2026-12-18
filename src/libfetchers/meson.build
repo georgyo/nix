@@ -70,20 +70,12 @@ sources = [ config_priv_h ] + files(
 
 subdir('include/nix/fetchers')
 
-# Generate builtin-flake-registry.json.gen.hh
-subdir('nix-meson-build-support/generate-header')
-
-sources += gen_header.process(
-  'builtin-flake-registry.json',
-)
-
 subdir('nix-meson-build-support/export-all-symbols')
 subdir('nix-meson-build-support/windows-version')
 
 this_library = library(
   'nixfetchers',
   sources,
-  soversion : nix_soversion,
   dependencies : deps_public + deps_private + deps_public_no_pkgconfig + deps_private_no_pkgconfig,
   include_directories : include_dirs,
   link_args : linker_export_flags,

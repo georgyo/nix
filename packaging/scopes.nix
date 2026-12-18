@@ -2,7 +2,7 @@
   lib,
   officialRelease,
   src,
-  # Flake inputs; used for sources
+  # Flake inputs, passed to `dependencies.nix` (e.g. for the `bdwgc` source).
   inputs,
 }:
 rec {

@@ -45,6 +45,8 @@
       crossSystems = [
         #"armv6l-unknown-linux-gnueabihf"
         #"armv7l-unknown-linux-gnueabihf"
+        #"powerpc64-unknown-linux-gnuabielfv1"
+        #"powerpc64le-unknown-linux-gnu"
         #"riscv64-unknown-linux-gnu"
         # Disabled because of https://github.com/NixOS/nixpkgs/issues/344423
         # "x86_64-unknown-netbsd"
@@ -169,8 +171,9 @@
     in
     {
       /**
-        An internal Nixpkgs overlay that provides `nixDependencies2`, the
-        dependency overrides used by the Meson build. Used by `packaging/nix-make`.
+        An overlay that adds the package sets of this flake to Nixpkgs, as `nixComponents2`
+        and `nixDependencies2`. Used by the nix-make build (`packaging/nix-make`), which needs
+        the same dependency overrides as the Meson build.
       */
       overlays.internal =
         final: prev:
@@ -178,6 +181,7 @@
           packageSets = packageSetsFor { pkgs = final; };
         in
         {
+          nixComponents2 = packageSets.nixComponents;
           nixDependencies2 = packageSets.nixDependencies;
         };
 
@@ -253,6 +257,22 @@
           installerScriptForGHA = self.hydraJobs.installerScriptForGHA.${system};
           binaryTarball = self.hydraJobs.binaryTarball.${system};
           # TODO probably should be `nix-cli`
+          nix = nixComponentsFor.${system}.native.nix-everything;
+          default = nixComponentsFor.${system}.native.nix-everything;
+          nix-eval-jobs = nixpkgsFor.${system}.native.callPackage ./packaging/nix-eval-jobs.nix {
+            nixComponents = nixComponentsFor.${system}.native;
+          };
+          # nix-fast-build from Nixpkgs, running the nix-eval-jobs and Nix above.
+          nix-fast-build = nixpkgsFor.${system}.native.nix-fast-build.override {
+            inherit (self.packages.${system}) nix-eval-jobs;
+          };
+          inherit (nixComponentsFor.${system}.native)
+            nix-manual
+            nix-manual-manpages-only
+            nix-internal-api-docs
+            nix-external-api-docs
+            ;
+
           fallbackPathsNix =
             let
               pkgs = nixpkgsFor.${system}.native;
@@ -286,22 +306,6 @@
                   '';
             in
             closures_nix;
-
-          nix = nixComponentsFor.${system}.native.nix-everything;
-          default = nixComponentsFor.${system}.native.nix-everything;
-          nix-eval-jobs = nixpkgsFor.${system}.native.callPackage ./packaging/nix-eval-jobs.nix {
-            nixComponents = nixComponentsFor.${system}.native;
-          };
-          # nix-fast-build from Nixpkgs, running the nix-eval-jobs and Nix above.
-          nix-fast-build = nixpkgsFor.${system}.native.nix-fast-build.override {
-            inherit (self.packages.${system}) nix-eval-jobs;
-          };
-          inherit (nixComponentsFor.${system}.native)
-            nix-manual
-            nix-manual-manpages-only
-            nix-internal-api-docs
-            nix-external-api-docs
-            ;
         }
         # We need to flatten recursive attribute sets of derivations to pass `flake check`.
         //
@@ -390,14 +394,11 @@
               )
               // lib.optionalAttrs (linuxOnly -> nixpkgsFor.${system}.native.stdenv.hostPlatform.isLinux) {
                 "${pkgName}-static" =
-                  let
-                    components = nixComponentsFor.${system};
-                  in
                   (
                     if nixpkgsFor.${system}.native.stdenv.hostPlatform.isDarwin then
-                      components.nativeStaticForStdenv.libcxxStdenv
+                      nixComponentsFor.${system}.nativeStaticForStdenv.libcxxStdenv
                     else
-                      components.nativeStatic
+                      nixComponentsFor.${system}.nativeStatic
                   ).${pkgName};
               }
             )

@@ -142,8 +142,9 @@ public:
         10000,
         "build-hook-kill-timeout",
         R"(
-          How long to wait in milliseconds for build hooks to exit on interrupt before sending `SIGKILL`.
-          The hook is given the chance to exit by itself (e.g. to export its telemetry) when its standard input is closed.
+          How long to wait in milliseconds for the build hook to exit before sending it `SIGKILL`.
+
+          The build hook is expected to exit by itself when its standard input is closed. It is not sent `SIGTERM`, so that it can finish what it was doing (e.g. exporting its telemetry).
         )"};
 
     Setting<std::string> builders{

@@ -1412,7 +1412,7 @@ void Expr::eval(EvalState & state, Env & env, Value & v, std::string_view errorC
     try {
         eval(state, env, v);
     } catch (Error & e) {
-        e.addTrace(state.positions[getPos()], errorCtx);
+        addEvalTrace(state, e, getPos(), errorCtx);
         throw;
     }
 }
@@ -1473,24 +1473,24 @@ void ExprAttrs::eval(EvalState & state, Env & env, Value & v)
     if (recursive) {
         /* Create a new environment that contains the attributes in
            this `rec'. */
-        Env & env2(state.mem.allocEnv(attrs->size()));
+        Env & env2(state.mem.allocEnv(defs.size()));
         env2.up = &env;
         dynamicEnv = recEnv = &env2;
         Env * inheritEnv = inheritFromExprs ? buildInheritFromEnv(state, env2) : nullptr;
 
-        AttrDefs::iterator overrides = attrs->find(state.s.overrides);
-        bool hasOverrides = overrides != attrs->end();
+        auto overrides = findDef(state.s.overrides);
+        bool hasOverrides = overrides != nullptr;
 
         /* The recursive attributes are evaluated in the new
            environment, while the inherited attributes are evaluated
            in the original environment. */
         Displacement displ = 0;
-        for (auto & i : *attrs) {
+        for (auto & def : defs) {
             Value * vAttr;
-            if (hasOverrides && i.second.kind != AttrDef::Kind::Inherited) {
-                vAttr = allocThunk(state, *i.second.chooseByKind(&env2, &env, inheritEnv), i.second.e);
+            if (hasOverrides && def.kind != AttrDef::Kind::Inherited) {
+                vAttr = allocThunk(state, *def.chooseByKind(&env2, &env, inheritEnv), def.e);
             } else
-                vAttr = i.second.e->maybeThunk(state, *i.second.chooseByKind(&env2, &env, inheritEnv));
+                vAttr = def.e->maybeThunk(state, *def.chooseByKind(&env2, &env, inheritEnv));
             env2.values[displ++] = vAttr;
         }
 
@@ -1503,15 +1503,15 @@ void ExprAttrs::eval(EvalState & state, Env & env, Value & v)
            been substituted into the bodies of the other attributes.
            Hence we need __overrides.) */
         if (hasOverrides) {
-            Value * vOverrides = env2.values[overrides->second.displ];
+            Value * vOverrides = env2.values[overrides->displ];
             state.forceAttrs(
                 *vOverrides,
                 [&]() { return vOverrides->determinePos(noPos); },
                 "while evaluating the `__overrides` attribute");
             overridesAttrs = vOverrides->attrs();
             for (auto & i : *overridesAttrs)
-                if (auto j = attrs->find(i.name); j != attrs->end())
-                    env2.values[j->second.displ] = i.value;
+                if (auto j = findDef(i.name))
+                    env2.values[j->displ] = i.value;
         }
     }
 
@@ -1541,8 +1541,8 @@ void ExprAttrs::eval(EvalState & state, Env & env, Value & v)
             if (overridesAttrs)
                 if (auto j = overridesAttrs->get(nameSym))
                     return j->pos;
-            if (auto j = attrs->find(nameSym); j != attrs->end())
-                return j->second.pos;
+            if (auto j = findDef(nameSym))
+                return j->pos;
             for (auto & d : dynamics)
                 if (d.name == nameSym)
                     return d.def->pos;
@@ -1560,19 +1560,17 @@ void ExprAttrs::eval(EvalState & state, Env & env, Value & v)
     }
 
     /* Now that we know the size of the set, build it. */
-    auto bindings =
-        state.buildBindings(attrs->size() + (overridesAttrs ? overridesAttrs->size() : 0) + dynamics.size());
+    auto bindings = state.buildBindings(defs.size() + (overridesAttrs ? overridesAttrs->size() : 0) + dynamics.size());
 
     if (recEnv) {
         Displacement displ = 0;
-        for (auto & i : *attrs)
-            bindings.insert(i.first, recEnv->values[displ++], i.second.pos);
+        for (auto & def : defs)
+            bindings.insert(def.name, recEnv->values[displ++], def.pos);
 
         if (overridesAttrs) {
             for (auto & i : *overridesAttrs) {
-                AttrDefs::iterator j = attrs->find(i.name);
-                if (j != attrs->end())
-                    (*bindings.bindings)[j->second.displ] = i;
+                if (auto j = findDef(i.name))
+                    (*bindings.bindings)[j->displ] = i;
                 else
                     bindings.push_back(i);
             }
@@ -1582,13 +1580,11 @@ void ExprAttrs::eval(EvalState & state, Env & env, Value & v)
 
     else {
         Env * inheritEnv = inheritFromExprs ? buildInheritFromEnv(state, env) : nullptr;
-        for (auto & i : *attrs)
-            bindings.insert(
-                i.first, i.second.e->maybeThunk(state, *i.second.chooseByKind(&env, &env, inheritEnv)), i.second.pos);
+        for (auto & def : defs)
+            bindings.insert(def.name, def.e->maybeThunk(state, *def.chooseByKind(&env, &env, inheritEnv)), def.pos);
     }
 
     for (auto & d : dynamics) {
-        d.def->valueExpr->setName(d.name);
         bindings.insert(d.name, d.def->valueExpr->maybeThunk(state, *dynamicEnv), d.def->pos);
         sort = true;
     }
@@ -1607,7 +1603,7 @@ void ExprLet::eval(EvalState & state, Env & env, Value & v)
 {
     /* Create a new environment that contains the attributes in this
        `let'. */
-    Env & env2(state.mem.allocEnv(attrs->attrs->size()));
+    Env & env2(state.mem.allocEnv(attrs->defs.size()));
     env2.up = &env;
 
     Env * inheritEnv = attrs->inheritFromExprs ? attrs->buildInheritFromEnv(state, env2) : nullptr;
@@ -1616,9 +1612,8 @@ void ExprLet::eval(EvalState & state, Env & env, Value & v)
        while the inherited attributes are evaluated in the original
        environment. */
     Displacement displ = 0;
-    for (auto & i : *attrs->attrs) {
-        env2.values[displ++] = i.second.e->maybeThunk(state, *i.second.chooseByKind(&env2, &env, inheritEnv));
-    }
+    for (auto & def : attrs->defs)
+        env2.values[displ++] = def.e->maybeThunk(state, *def.chooseByKind(&env2, &env, inheritEnv));
 
     if (state.debugRepl) {
         auto dts = makeDebugTraceStacker(state, *this, env2, getPos(), "while evaluating a '%1%' expression", "let");
@@ -1724,15 +1719,15 @@ static void rethrowWithAttrTrace(
     ExprSelect & expr,
     std::exception_ptr error,
     PosIdx attrPos,
-    const AttrName * unresolvedOrEnd)
+    std::span<const AttrName> resolvedAttrPath)
 {
-    /* Show the attribute paths outside of the catch handler: they
-       evaluate dynamic attribute names, which may force thunks and
+    /* Show the attribute paths outside of the catch handler: it
+       evaluates dynamic attribute names, which may force thunks and
        thereby suspend the current fiber, which is not allowed while an
        exception is being handled. */
     std::optional<std::string> successPath;
     if (attrPos && !isDerivationInternalPos(state, attrPos))
-        successPath = showAttrSelectionPath(state, env, std::span<const AttrName>(expr.attrPathStart, unresolvedOrEnd));
+        successPath = showAttrSelectionPath(state, env, resolvedAttrPath);
     auto attrPath = showAttrSelectionPath(state, env, expr.getAttrPath());
     try {
         std::rethrow_exception(error);
@@ -1790,14 +1785,15 @@ void ExprSelect::eval(EvalState & state, Env & env, Value & v)
                 state.incrAttrSelect(attrPos);
         }
 
-        state.forceValue(*vAttrs, (attrPos ? attrPos : this->pos));
+        state.forceValue(*vAttrs, attrPos ? attrPos : this->pos);
 
     } catch (Error &) {
         error = std::current_exception();
     }
 
     if (error)
-        rethrowWithAttrTrace(state, env, *this, error, attrPos, unresolvedOrEnd);
+        rethrowWithAttrTrace(
+            state, env, *this, error, attrPos, std::span<const AttrName>(attrPathStart, unresolvedOrEnd));
 
     v = *vAttrs;
 }
@@ -2616,10 +2612,18 @@ void ExprPos::eval(EvalState & state, Env & env, Value & v)
     state.mkPos(v, pos);
 }
 
-void EvalState::fixupBlackHolePos(InfiniteRecursionError & e, PosIdx pos)
+void EvalState::fixupBlackHolePos(InfiniteRecursionError & e, const Value & v, PosIdx pos)
 {
     if (!e.hasPos())
         e.atPos(positions[pos]);
+
+    /* Mark where evaluation enters the infinite recursion, so the
+       trace distinguishes the cycle from the code leading up to it.
+       This is called for every thunk that the error propagates
+       through, but only the thunk that was found to be a blackhole
+       matches `e.v`, so the entry is added once. */
+    if (e.v == &v)
+        e.addTrace(nullptr, HintFmt(ANSI_WARNING "entering the infinite recursion" ANSI_NORMAL), TracePrint::Always);
 }
 
 void EvalState::forceValueDeep(Value & v)

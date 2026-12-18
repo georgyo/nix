@@ -88,7 +88,6 @@ otel_required = get_option('otel')
 otel_trace = dependency('opentelemetry_trace', required : otel_required)
 configdata.set('HAVE_OTEL', otel_trace.found().to_int())
 deps_private += otel_trace
-
 configdata.set_quoted('FALLBACK_BASH', get_option('bash-program'))
 
 config_priv_h = configure_file(
@@ -241,9 +240,7 @@ this_exe = executable(
   sources,
   dependencies : deps_private_subproject + deps_private + deps_private_no_pkgconfig + deps_plugin_c_apis,
   include_directories : include_dirs,
-  link_args : link_args + (
-    sentry_required.enabled() ? [ '-lsentry' ] : []
-  ),
+  link_args : link_args + (sentry_required.enabled() ? [ '-lsentry' ] : []),
   export_dynamic : get_option('plugin-c-api'),
   install : true,
   cpp_pch : do_pch ? [ 'pch/precompiled-headers.hh' ] : [],

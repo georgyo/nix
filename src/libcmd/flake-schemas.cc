@@ -22,8 +22,9 @@ static LockedFlake getBuiltinDefaultSchemasFlake(EvalState & state)
 
     accessor->addFile(
         CanonPath("flake.nix"),
-#include "builtin-flake-schemas/flake.nix.gen.hh"
-    );
+        {
+#embed "builtin-flake-schemas/flake.nix"
+        });
 
     auto [storePath, narHash] = state.store->computeStorePath("source", {accessor});
 
@@ -48,9 +49,9 @@ ref<EvalCache> call(
 {
     auto fingerprint = lockedFlake->getFingerprint(*state.store, state.fetchSettings);
 
-    std::string callFlakeSchemasNix =
-#include "call-flake-schemas.nix.gen.hh"
-        ;
+    std::string callFlakeSchemasNix = {
+#embed "call-flake-schemas.nix"
+    };
 
     auto lockedDefaultSchemasFlake = defaultSchemasFlake
                                          ? flake::lockFlake(flakeSettings, state, *defaultSchemasFlake, {})
@@ -497,7 +498,7 @@ nlohmann::json getFlakeInventory(
                         auto outputs = nlohmann::json::object();
                         auto drvPath = drv->forceDerivation();
                         auto drv = evalStore.derivationFromPath(drvPath);
-                        for (auto & i : derivation::outputsAndOptPaths(drv, *state.store)) {
+                        for (auto & i : outputsAndOptPaths(drv, *state.store)) {
                             if (auto outPath = i.second.second)
                                 outputs.emplace(i.first, state.store->printStorePath(*outPath));
                             else

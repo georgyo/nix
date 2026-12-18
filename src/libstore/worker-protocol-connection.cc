@@ -125,7 +125,7 @@ WorkerProto::BasicClientConnection::processStderrReturn(Sink * sink, Source * so
 
         else if (msg == STDERR_START_ACTIVITY_STRINGLY) {
             auto act = readNum<ActivityId>(from);
-            auto lvl = (Verbosity) readInt(from);
+            auto lvl = verbosityFromIntClamped(readInt(from));
             auto name = readString(from);
             auto s = readString(from);
             JSONStorage jsonStorage;

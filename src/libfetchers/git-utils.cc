@@ -763,26 +763,14 @@ struct GitRepoImpl : GitRepo, std::enable_shared_from_this<GitRepoImpl>
         // that)
         //       then use code that was removed in this commit (see blame)
 
-        auto & program = gitProgram();
-        bool haveGit = program.filename() == program ? ExecutablePath::load().findName(program.native()).has_value()
-                                                     : isExecutableFileAmbient(program);
-
-        if (haveGit) {
+        if (std::filesystem::path(GIT_PROGRAM).is_absolute() || ExecutablePath::load().findName(GIT_PROGRAM)) {
             auto dir = this->path;
 
             // Remove shallow.lock left behind by a previously interrupted `git fetch`, as it would prevent `git fetch`
             // from running. Note that we already have a repository-wide `PathLock` (see git.cc), so this is safe.
             tryUnlink(dir / "shallow.lock");
 
-            OsStrings gitArgs = {
-                OS_STR("-C"),
-                dir.native(),
-                OS_STR("--git-dir"),
-                OS_STR("."),
-                OS_STR("fetch"),
-                OS_STR("--progress"),
-                OS_STR("--force"),
-            };
+            OsStrings gitArgs{"-C", dir.native(), "--git-dir", ".", "fetch", "--progress", "--force"};
             if (shallow) {
                 gitArgs.push_back(OS_STR("--depth"));
                 gitArgs.push_back(OS_STR("1"));
@@ -791,14 +779,12 @@ struct GitRepoImpl : GitRepo, std::enable_shared_from_this<GitRepoImpl>
             gitArgs.push_back(string_to_os_string(url));
             gitArgs.push_back(string_to_os_string(refspec));
 
-            auto [status, _] = runProgram({
-                .spawnOptions =
-                    {
-                        .program = program,
-                        .args = gitArgs,
-                    },
-                .isInteractive = true,
-            });
+            auto status = runProgram(
+                              RunOptions{
+                                  .spawnOptions = {.program = GIT_PROGRAM, .args = gitArgs},
+                                  .isInteractive = true,
+                              })
+                              .first;
 
             if (status > 0)
                 throw Error("Failed to fetch git repository '%s'", url);

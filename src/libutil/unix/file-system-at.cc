@@ -25,8 +25,8 @@
 #  define HAVE_FCHMODAT2 0
 #endif
 
-#include "util-unix-config-private.hh"
 #include "unix/unix-modes.hh"
+#include "util-unix-config-private.hh"
 
 namespace nix {
 

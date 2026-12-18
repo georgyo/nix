@@ -46,7 +46,7 @@ getStoreBaseName(std::string_view storeDir, std::string_view path, std::string &
     /* `canonPath()` throws on relative paths. */
     if (path[0] != '/')
         return std::unexpected(NotInStore);
-    auto p = canonPath(path);
+    auto p = canonPath(std::string(path));
 #endif
     if (p.parent_path() != storeDir)
         return std::unexpected(NotInStore);

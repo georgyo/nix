@@ -26,16 +26,12 @@ mkfifo "$fifo"
 
 echo "backgrounding program..."
 env -i "environPath=$environPath" \
-    "$programPath"/program "$openPath"/open "$fifo" "" &
+    "$programPath"/program "$openPath"/open "$fifo" &
 child=$!
 echo PID=$child
 cat "$fifo"
 
-case $system in
-    *linux*) rootPrefix=/proc/ ;;
-    *) rootPrefix='{libproc/' ;;
-esac
-expectStderr 1 nix-store --delete "$openPath" | grepQuiet "Cannot delete path.*because it's referenced by the GC root '$rootPrefix"
+expectStderr 1 nix-store --delete "$openPath" | grepQuiet "Cannot delete path.*because it's referenced by the GC root '\(/proc/\|{libproc/\)"
 
 nix-store --gc
 

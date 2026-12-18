@@ -541,6 +541,18 @@ public:
         requires(sizeof...(Args) > 0) && std::constructible_from<Value, Args...>
     inline Value & alloc(std::string_view name, Args &&... args);
 
+    /**
+     * Like the overloads above, but also record the position of the
+     * attribute, e.g. `attrs.alloc(name, pos, NixInt(123))`.
+     */
+    template<typename... Args>
+        requires(sizeof...(Args) > 0) && std::constructible_from<Value, Args...>
+    inline Value & alloc(Symbol name, PosIdx pos, Args &&... args);
+
+    template<typename... Args>
+        requires(sizeof...(Args) > 0) && std::constructible_from<Value, Args...>
+    inline Value & alloc(std::string_view name, PosIdx pos, Args &&... args);
+
     const Bindings * finish()
     {
         assert(!bindings->baseLayer);

@@ -123,8 +123,7 @@
             enable = true;
           };
           zizmor = {
-            # TODO: enable once our GitHub workflows pass zizmor's audits.
-            enable = false;
+            enable = true;
           };
           # Configured in `.typos.toml`
           typos.enable = true;

@@ -17,8 +17,7 @@ nixMake.mkComponent {
 
   root = ./.;
 
-  # Meson only builds windows/ (Wine support for running the tests) on
-  # Windows.
+  # Helpers for running the tests under Wine.
   excludeSources = [ "windows" ];
 
   includeDirs = [ "include" ];

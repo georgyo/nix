@@ -2,7 +2,7 @@
 { lib, nixMake }:
 
 let
-  inherit (nixMake.hostPlatform) isLinux isDarwin isx86_64;
+  inherit (nixMake.hostPlatform) isDarwin isLinux isx86_64;
 in
 
 nixMake.mkComponent {
@@ -12,7 +12,7 @@ nixMake.mkComponent {
   root = ./.;
 
   # Every .cc file under the root is a compilation unit, except these.
-  # Meson only builds linux/ on Linux and darwin/ on Darwin.
+  # Meson only builds linux/ on Linux.
   excludeSources = [
     "windows"
     "freebsd"
@@ -46,19 +46,22 @@ nixMake.mkComponent {
       NIX_ASAN_ENABLED = 0;
     };
     # The values Meson's checks find on each platform (on Darwin: macOS
-    # has F_GETPATH, but not close_range, closefrom, copy_file_range,
-    # pipe2 or posix_fallocate).
+    # has F_GETPATH, but not close_range, copy_file_range, pipe2 or
+    # posix_fallocate).
     "util-config-private.hh" = {
-      HAVE_BINDAT = 0;
-      HAVE_CONNECTAT = 0;
       # package.nix only enables libcpuid on x86_64.
       HAVE_LIBCPUID = if isx86_64 then 1 else 0;
       HAVE_POSIX_FALLOCATE = if isLinux then 1 else 0;
+      # The default of the Meson option `sh-program`.
       SH_PROGRAM = "/bin/sh";
     };
     "unix/util-unix-config-private.hh" = {
-      HAVE_CLOSE_RANGE = if isLinux then 1 else 0;
+      # FreeBSD-only.
+      HAVE_BINDAT = 0;
+      HAVE_CONNECTAT = 0;
+      # glibc >= 2.34 has it; macOS does not.
       HAVE_CLOSEFROM = if isLinux then 1 else 0;
+      HAVE_CLOSE_RANGE = if isLinux then 1 else 0;
       HAVE_COPY_FILE_RANGE = if isLinux then 1 else 0;
       HAVE_DECL_AT_SYMLINK_NOFOLLOW = 1;
       HAVE_F_GETPATH = if isLinux then 0 else 1;

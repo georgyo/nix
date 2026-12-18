@@ -33,16 +33,21 @@ typedef enum {
     actPostBuildHook = 110,
     actBuildWaiting = 111,
     actFetchTree = 112,
-    /* A source path is being copied into the store, or (in dry-run mode) hashed
-       to compute its store path, via `fetchToStore()`. This backs eval-time path
-       coercion (`"${./file}"`, `src = ./.`), `builtins.path`, and similar. The
-       activity brackets the operation. Fields:
-         [0] = source path (string)
-         [1] = whether the path is only being hashed in a dry run rather than
-               actually copied (1 = hashing, 0 = copying) (int)
-       The resulting store path is only known once the operation completes and is
-       delivered via a resFetchToStore result. */
+    /**
+     * Upstream Nix's activity type for a source path being copied to
+     * the store or hashed by `fetchToStore()`. Fields: [0] = source
+     * path (string), [1] = whether the path is only being hashed (1)
+     * rather than copied (0). Determinate Nix does not emit this (it
+     * uses the string-named `CopySourcePath` and `HashSourcePath`
+     * activities instead), but accepts it in log messages from other
+     * Nix versions.
+     */
     actFetchToStore = 113,
+    /**
+     * The last of the contiguous (upstream) activity types. Determinate
+     * Nix-specific types (10000 and up) come after this; use
+     * `isKnownActivityType()` to validate a raw value.
+     */
     actLast = actFetchToStore,
     /**
      * The type under which string-named activities (created via the
@@ -63,9 +68,17 @@ typedef enum {
     resSetExpected = 106,
     resPostBuildLogLine = 107,
     resFetchStatus = 108,
-    /* The resulting store path of an actFetchToStore activity, emitted once the
-       operation completes. Fields: [0] = store path (string). */
+    /**
+     * The resulting store path of a `CopySourcePath` or
+     * `HashSourcePath` activity (see `fetchToStore()`), emitted once
+     * the operation completes. Fields: [0] = store path (string).
+     */
     resFetchToStore = 109,
+    /**
+     * The last of the contiguous (upstream) result types. Determinate
+     * Nix-specific types (10000 and up) come after this; use
+     * `isKnownResultType()` to validate a raw value.
+     */
     resLast = resFetchToStore,
     /**
      * The type under which field-only results (cf. the
@@ -74,6 +87,23 @@ typedef enum {
      */
     resStringly = 10114,
 } ResultType;
+
+/**
+ * Whether `raw` (e.g. received from an untrusted source such as a
+ * builder) denotes a known activity type.
+ */
+inline bool isKnownActivityType(uint64_t raw)
+{
+    return raw == actUnknown || (raw >= actCopyPath && raw <= actLast) || raw == actStringly;
+}
+
+/**
+ * Whether `raw` denotes a known result type.
+ */
+inline bool isKnownResultType(uint64_t raw)
+{
+    return (raw >= resFileLinked && raw <= resLast) || raw == resStringly;
+}
 
 typedef uint64_t ActivityId;
 
@@ -125,6 +155,13 @@ public:
        public constructors for implicit conversions and convenience. */
     struct Field : public std::variant<uint64_t, std::string, const nlohmann::json *>
     {
+        /**
+         * A JSON value is not owned by the field: it must outlive
+         * every use of the field. This is intended for field-only
+         * results (cf. the `Metadata`-based `result()`), which are
+         * only borrowed for the duration of the call, so a temporary
+         * in the full-expression that calls `result()` is fine.
+         */
         Field(const std::string & s)
             : variant(s)
         {
@@ -145,13 +182,6 @@ public:
         {
         }
 
-        /**
-         * A JSON value is not owned by the field: it must outlive
-         * every use of the field. This is intended for field-only
-         * results (cf. the `Metadata`-based `result()`), which are
-         * only borrowed for the duration of the call, so a temporary
-         * in the full-expression that calls `result()` is fine.
-         */
         Field(const nlohmann::json * j)
             : variant(j)
         {
@@ -271,7 +301,7 @@ public:
      * `startActivity()`. The default implementation discards the
      * result.
      */
-    virtual void result(ActivityId act, Metadata fields) noexcept {};
+    virtual void result(ActivityId act, Metadata fields) noexcept {}
 
     /**
      * Return distributed tracing context for the given activity as

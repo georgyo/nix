@@ -71,6 +71,11 @@ void initLibUtil()
         if (OPENSSL_init_crypto(OPENSSL_INIT_NO_ATEXIT, nullptr) != 1)
             throw Error("could not initialise OpenSSL");
 
+        /* Make sure that failing memory allocations don't result in an
+           opaque abort() (e.g. from mimalloc's `operator new` override,
+           which cannot throw `std::bad_alloc`). */
+        std::set_new_handler(outOfMemory);
+
 #ifdef _WIN32
         /* Winsock needs this once per process before any socket call; without
            it every socket() fails with WSANOTINITIALISED. No matching
@@ -82,11 +87,6 @@ void initLibUtil()
         if (DWORD err = static_cast<DWORD>(WSAStartup(MAKEWORD(2, 2), &wsaData)); err != 0)
             throw windows::WinError(err, "could not initialise Winsock");
 #endif
-
-        /* Make sure that failing memory allocations don't result in an
-           opaque abort() (e.g. from mimalloc's `operator new` override,
-           which cannot throw `std::bad_alloc`). */
-        std::set_new_handler(outOfMemory);
     });
 }
 

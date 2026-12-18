@@ -14,6 +14,7 @@
 namespace nix {
 
 struct SrcToStore;
+struct GitRepoPool;
 
 } // namespace nix
 

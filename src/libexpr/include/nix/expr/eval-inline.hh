@@ -146,6 +146,22 @@ Value & BindingsBuilder::alloc(std::string_view name, Args &&... args)
     return alloc(symbols.get().create(name), std::forward<Args>(args)...);
 }
 
+template<typename... Args>
+    requires(sizeof...(Args) > 0) && std::constructible_from<Value, Args...>
+Value & BindingsBuilder::alloc(Symbol name, PosIdx pos, Args &&... args)
+{
+    auto value = mem.get().allocValue(std::forward<Args>(args)...);
+    push_back(Attr(name, value, pos));
+    return *value;
+}
+
+template<typename... Args>
+    requires(sizeof...(Args) > 0) && std::constructible_from<Value, Args...>
+Value & BindingsBuilder::alloc(std::string_view name, PosIdx pos, Args &&... args)
+{
+    return alloc(symbols.get().create(name), pos, std::forward<Args>(args)...);
+}
+
 [[gnu::always_inline]]
 Env & EvalMemory::allocEnv(size_t size)
 {
@@ -236,7 +252,7 @@ void ValueStorage<ptrSize, std::enable_if_t<detail::useBitPackedValueStorage<ptr
                type of the current exception there would require
                rethrowing it, which is expensive to do for every
                thunk that an error propagates through. */
-            state.fixupBlackHolePos(e, pos);
+            state.fixupBlackHolePos(e, (Value &) *this, pos);
             setStorage(new Value::Failed{.ex = std::current_exception()});
             throw;
         } catch (...) {

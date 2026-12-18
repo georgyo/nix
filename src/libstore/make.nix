@@ -49,11 +49,6 @@ nixMake.mkComponent {
 
   files = nixMake.commonSupportFiles;
 
-  embeds."local-store.cc" = {
-    "schema.sql" = ./schema.sql;
-    "ca-specific-schema.sql" = ./ca-specific-schema.sql;
-  };
-
   configHeaders = {
     "include/nix/store/config.hh" = {
       NIX_LOCAL_SYSTEM = nixMake.hostPlatform.system;
@@ -82,9 +77,10 @@ nixMake.mkComponent {
       NIX_STORE_DIR = "/nix/store";
       NIX_USE_WASMTIME = nixMake.config.wasm;
       PACKAGE_VERSION = lib.fileContents ../../.version;
+      # The default of the Meson option `ssh-program`.
+      SSH_PROGRAM = "ssh";
       # package.nix only has a sandbox shell on Linux.
       SANDBOX_SHELL = if isLinux then "${pkgs.busybox-sandbox-shell}/bin/busybox" else null;
-      SSH_PROGRAM = "ssh";
     };
   };
 

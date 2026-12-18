@@ -36,25 +36,19 @@ nixMake.mkComponent {
 
   # Every .cc file under the root (including the legacy commands in
   # subdirectories and unix/) is a compilation unit. The `doc`, `misc`
-  # and `scripts` symlinks are ignored by the scanner.
+  # and `scripts` symlinks are ignored by the scanner, so the files that
+  # are embedded (`#embed`) through them are listed in `files`.
   includeDirs = [ "" ];
 
   files = nixMake.commonSupportFiles // {
+    "doc/manual/generate-manpage.nix" = ../../doc/manual/generate-manpage.nix;
+    "doc/manual/generate-settings.nix" = ../../doc/manual/generate-settings.nix;
+    "doc/manual/generate-store-info.nix" = ../../doc/manual/generate-store-info.nix;
+    "doc/manual/utils.nix" = ../../doc/manual/utils.nix;
+    "help-stores.md" = ../../doc/manual/source/store/types/index.md.in;
     "profiles.md.gen.hh" = nixMake.mkStringHeader ../../doc/manual/source/command-ref/files/profiles.md;
     "unpack-channel.nix.gen.hh" = nixMake.mkStringHeader ./nix-channel/unpack-channel.nix;
     "buildenv.nix.gen.hh" = nixMake.mkStringHeader ./nix-env/buildenv.nix;
-  };
-
-  embeds = {
-    "main.cc" = {
-      "doc/manual/generate-manpage.nix" = ../../doc/manual/generate-manpage.nix;
-      "doc/manual/generate-settings.nix" = ../../doc/manual/generate-settings.nix;
-      "doc/manual/generate-store-info.nix" = ../../doc/manual/generate-store-info.nix;
-      "doc/manual/utils.nix" = ../../doc/manual/utils.nix;
-      "help-stores.md" = ../../doc/manual/source/store/types/index.md.in;
-    };
-    "develop.cc"."get-env.sh" = ./get-env.sh;
-    "flake-bake.cc"."baked-flake.nix" = ./baked-flake.nix;
   };
 
   configHeaders = {
@@ -63,17 +57,21 @@ nixMake.mkComponent {
       # Fallbacks only: Nix normally locates itself via /proc/self/exe.
       NIX_BIN_DIR = "/nix/var/nix/profiles/default/bin";
       NIX_MAN_DIR = "/nix/var/nix/profiles/default/share/man";
+      # The default of the Meson option `bash-program`.
+      FALLBACK_BASH = "bash";
       HAVE_MIMALLOC = 1;
       HAVE_SENTRY = nixMake.config.sentry;
       HAVE_OTEL = nixMake.config.otel;
-      FALLBACK_BASH = "bash";
     }
     // lib.optionalAttrs nixMake.config.sentry {
       CRASHPAD_HANDLER_PATH = "${nixDeps.sentry-native}/bin/crashpad_handler";
     };
   };
 
-  linkFlags = nixMake.wrapAssertFailFlags;
+  linkFlags =
+    nixMake.wrapAssertFailFlags
+    # Bump the stack size of the main thread, as in meson.build.
+    ++ lib.optional nixMake.hostPlatform.isDarwin "-Wl,-stack_size,0x3C00000";
 
   binSymlinks = [
     "nix-build"

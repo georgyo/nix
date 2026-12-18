@@ -6,6 +6,8 @@ error:
              | ^
             6|
 
+       … entering the infinite recursion
+
        … while calling the 'add' builtin
          at /pwd/lang/eval-fail-infinite-recursion-builtin.nix:3:7:
             2| let

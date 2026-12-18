@@ -9,9 +9,9 @@
 #include "nix/fetchers/fetchers.hh"
 #include "nix/store/tests/libstore.hh"
 #include "nix/util/configuration.hh"
+#include "nix/util/finally.hh"
 #include "nix/util/error.hh"
 #include "nix/util/experimental-features.hh"
-#include "nix/util/finally.hh"
 #include "nix/util/terminal.hh"
 
 namespace nix {
@@ -20,8 +20,6 @@ namespace nix {
 
 TEST(parseFlakeRef, path)
 {
-    fetchers::Settings fetchSettings;
-
     {
         auto s = "/foo/bar";
         auto flakeref = parseFlakeRef(s);
@@ -68,8 +66,6 @@ TEST(parseFlakeRef, path)
 
 TEST(parseFlakeRef, GitArchiveInput)
 {
-    fetchers::Settings fetchSettings;
-
     {
         auto s = "github:foo/bar/branch%23"; // branch name with `#`
         auto flakeref = parseFlakeRef(s);
@@ -311,10 +307,10 @@ INSTANTIATE_TEST_SUITE_P(
 
 TEST(parseFlakeRef, nix219CompatRetainsDirInUrlAttr)
 {
-    /* Flakeref parsing uses the global fetcher settings. */
-    auto prevNix219Compat = fetchSettings.nix219Compat.get();
+    /* Flake reference parsing reads this from the global fetcher settings. */
+    auto prev = fetchSettings.nix219Compat.get();
     fetchSettings.nix219Compat = true;
-    Finally restoreNix219Compat([&]() { fetchSettings.nix219Compat = prevNix219Compat; });
+    Finally restore([&] { fetchSettings.nix219Compat = prev; });
 
     /* Nix < 2.20 retained the `dir` query parameter in the `url`
        attribute of input types that have one. */
@@ -377,8 +373,6 @@ TEST(parseFlakeRef, urlInterpretationErrorsAreNotMasked)
 
 TEST(parseFlakeRef, malformedGithubUrlDoesNotCrash)
 {
-    fetchers::Settings fetchSettings;
-
     // Using ref= instead of rev= with a github: URL should produce an
     // error, not an assertion failure in renderAuthorityAndPath
     // (https://github.com/NixOS/nix/issues/15196).

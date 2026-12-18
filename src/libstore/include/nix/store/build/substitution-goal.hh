@@ -51,22 +51,16 @@ class PathSubstitutionGoal : public Goal
     Co<Result> substitute();
 
     /**
-     * Report @p result on activity @p act (cf. `logBuildResult()`),
-     * so that it gets attached to this goal's `SubstitutionGoal`
-     * activity, and return it.
+     * Report `result` on the activity `act` (see `logBuildResult()`), and return it.
      */
-    Result logResult(Result result, ActivityId act);
+    Result reportResult(Result result, ActivityId act);
 
     /**
-     * @param provenanceOut Set to the provenance of the substituted
-     * path on success.
+     * Try to substitute `subPath` from `sub`. On success, also returns
+     * the provenance of the substituted path, if known.
      */
-    Co<SubstitutionResult> tryToRun(
-        StorePath subPath,
-        nix::ref<Store> sub,
-        std::shared_ptr<const ValidPathInfo> info,
-        ActivityId parentAct,
-        std::shared_ptr<const Provenance> & provenanceOut);
+    Co<std::pair<SubstitutionResult, std::shared_ptr<const Provenance>>>
+    tryToRun(StorePath subPath, nix::ref<Store> sub, std::shared_ptr<const ValidPathInfo> info, ActivityId parentAct);
 
 public:
     PathSubstitutionGoal(

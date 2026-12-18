@@ -18,6 +18,8 @@
 
 namespace nix {
 
+struct TrackActiveBuildsStore;
+
 /**
  * Rethrow the current exception as a subclass of `Error`.
  */
@@ -321,7 +323,6 @@ struct ExternalBuilder
 };
 
 struct LocalSettings;
-struct TrackActiveBuildsStore;
 
 /**
  * This type exists to cut down @ref Store to what @ref DerivationBuilder
@@ -358,7 +359,8 @@ struct BuildingStore : StoreDirConfig
     virtual ref<Store> makeRecursiveNixStore(RestrictionContext & ctx) = 0;
 
     /**
-     * The store that tracks active builds for `nix ps`, if any.
+     * The tracker for active builds (as shown by `nix ps`), if this
+     * store has one.
      */
     virtual TrackActiveBuildsStore * getActiveBuildsTracker()
     {

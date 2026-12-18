@@ -7,8 +7,8 @@
 #include "nix/util/signals.hh"
 #include "nix/util/callback.hh"
 
-#include <array>
 #include <nlohmann/json.hpp>
+#include <array>
 
 namespace nix {
 
@@ -34,18 +34,17 @@ PathSubstitutionGoal::~PathSubstitutionGoal()
     cleanup();
 }
 
-PathSubstitutionGoal::Result PathSubstitutionGoal::logResult(Result result, ActivityId act)
-{
-    logBuildResult(act, KeyedBuildResult(result.second, DerivedPath::Opaque{storePath}));
-
-    return result;
-}
-
 Goal::Co<Goal::ExitCode> PathSubstitutionGoal::init()
 {
     auto result = co_await substitute();
     buildResult = std::move(result.second);
     co_return result.first;
+}
+
+PathSubstitutionGoal::Result PathSubstitutionGoal::reportResult(Result result, ActivityId act)
+{
+    logBuildResult(act, KeyedBuildResult(result.second, DerivedPath::Opaque{storePath}));
+    return result;
 }
 
 Goal::Co<PathSubstitutionGoal::Result> PathSubstitutionGoal::substitute()
@@ -174,7 +173,7 @@ Goal::Co<PathSubstitutionGoal::Result> PathSubstitutionGoal::substitute()
         co_await await(std::move(waitees));
 
         if (nrFailed > 0) {
-            co_return logResult(
+            co_return reportResult(
                 Result{
                     nrNoSubstituters > 0 ? ecNoSubstituters : ecFailed,
                     BuildResult{
@@ -188,10 +187,9 @@ Goal::Co<PathSubstitutionGoal::Result> PathSubstitutionGoal::substitute()
                 act.id);
         }
 
-        std::shared_ptr<const Provenance> provenance;
-        SubstitutionResult res = co_await tryToRun(subPath ? *subPath : storePath, sub, info, act.id, provenance);
+        auto [res, provenance] = co_await tryToRun(subPath ? *subPath : storePath, sub, info, act.id);
         if (res == SubstitutionResult::Ok)
-            co_return logResult(
+            co_return reportResult(
                 Result{
                     ecSuccess,
                     BuildResult{
@@ -199,7 +197,8 @@ Goal::Co<PathSubstitutionGoal::Result> PathSubstitutionGoal::substitute()
                             BuildResult::Success{
                                 .status = BuildResult::Success::Substituted,
                                 .provenance = provenance,
-                            }},
+                            },
+                    },
                 },
                 act.id);
 
@@ -223,7 +222,7 @@ Goal::Co<PathSubstitutionGoal::Result> PathSubstitutionGoal::substitute()
     /* Hack: don't indicate failure if there were no substituters.
        In that case the calling derivation should just do a
        build. */
-    co_return logResult(
+    co_return reportResult(
         Result{
             substituterFailed || pathRequired ? ecFailed : ecNoSubstituters,
             BuildResult{
@@ -237,12 +236,9 @@ Goal::Co<PathSubstitutionGoal::Result> PathSubstitutionGoal::substitute()
         act.id);
 }
 
-Goal::Co<PathSubstitutionGoal::SubstitutionResult> PathSubstitutionGoal::tryToRun(
-    StorePath subPath,
-    nix::ref<Store> sub,
-    std::shared_ptr<const ValidPathInfo> info,
-    ActivityId parentAct,
-    std::shared_ptr<const Provenance> & provenanceOut)
+Goal::Co<std::pair<PathSubstitutionGoal::SubstitutionResult, std::shared_ptr<const Provenance>>>
+PathSubstitutionGoal::tryToRun(
+    StorePath subPath, nix::ref<Store> sub, std::shared_ptr<const ValidPathInfo> info, ActivityId parentAct)
 {
     trace("all references realised");
 
@@ -351,10 +347,10 @@ Goal::Co<PathSubstitutionGoal::SubstitutionResult> PathSubstitutionGoal::tryToRu
             /* Missing NARs are expected when they've been garbage collected.
                This is not a failure, so log as a warning instead of an error. */
             logWarning({.msg = sg.info().msg});
-            co_return SubstitutionResult::SubstituteGone;
+            co_return std::pair{SubstitutionResult::SubstituteGone, std::shared_ptr<const Provenance>{}};
         } catch (...) {
             printError(e.what());
-            co_return SubstitutionResult::SubstituterFailed;
+            co_return std::pair{SubstitutionResult::SubstituterFailed, std::shared_ptr<const Provenance>{}};
         }
 
         unreachable();
@@ -381,9 +377,7 @@ Goal::Co<PathSubstitutionGoal::SubstitutionResult> PathSubstitutionGoal::tryToRu
 
     worker.updateProgress();
 
-    provenanceOut = provenance;
-
-    co_return SubstitutionResult::Ok;
+    co_return std::pair{SubstitutionResult::Ok, std::move(provenance)};
 }
 
 void PathSubstitutionGoal::cleanup()

@@ -33,10 +33,6 @@ extend-identifiers = { COMMANDs = "COMMANDs" }
 extend-glob = ["sender.c", "smuggler.c", "unix-domain-socket.cc"] # field of `struct msghdr`
 extend-identifiers = { msg_controllen = "msg_controllen" }
 
-[type.allow-numer]
-extend-glob = ["local-store-active-builds.cc"] # field of `mach_timebase_info_data_t`
-extend-identifiers = { numer = "numer" }
-
 [type.allow-gl_pathc]
 extend-glob = ["args.cc"] # field of `glob_t`
 extend-identifiers = { gl_pathc = "gl_pathc" }
@@ -84,13 +80,19 @@ extend-identifiers = { baZ = "baZ" }
 extend-glob = ["create-darwin-volume.sh", "install-darwin-multi-user.sh"] # macOS Big Sur
 extend-words = { Sur = "Sur" }
 
-[type.allow-SME]
-extend-glob = ["current-process.cc"] # Arm's Scalable Matrix Extension
-extend-identifiers = { SME = "SME" }
-
 [type.allow-skool]
 extend-glob = ["nix-channel.cc"]
 extend-words = { skool = "skool" } # :)
+
+# Determinate Nix additions
+
+[type.allow-numer]
+extend-glob = ["local-store-active-builds.cc"] # field of `mach_timebase_info_data_t`
+extend-identifiers = { numer = "numer" }
+
+[type.allow-SME]
+extend-glob = ["current-process.cc"] # Arm's Scalable Matrix Extension
+extend-words = { SME = "SME" }
 
 [type.allow-requeueing]
 extend-glob = ["filetransfer.cc", "binary-cache.sh"] # Determinate's "requeueing" log message, and its test

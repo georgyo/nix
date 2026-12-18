@@ -27,7 +27,5 @@ nixMake.mkComponent {
 
   files = nixMake.commonSupportFiles;
 
-  embeds."flake.cc"."call-flake.nix" = ./call-flake.nix;
-
   linkFlags = nixMake.wrapAssertFailFlags;
 }

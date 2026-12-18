@@ -46,6 +46,7 @@ nix build -o "$TEST_ROOT/result" "hg+file://$flake2Dir" --no-use-registries --no
 
 [[ $(nix flake metadata --json "$flake2Dir" | jq -r .resolvedUrl) = "hg+file://$flake2Dir" ]]
 echo untracked > "$flake2Dir/untracked"
+# With lazy trees, the flake is not copied to the store, so there is no store path to inspect.
 if [[ $(nix config show lazy-trees) = false ]]; then
     storePath=$(nix flake metadata --json "$flake2Dir" | jq -r .path)
     [[ -e $storePath/flake.nix ]]

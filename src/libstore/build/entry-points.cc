@@ -24,12 +24,6 @@ BuildResult LocalBuilder::buildDerivation(const StorePath & drvPath, const Basic
     return getWorker()->buildDerivation(drvPath, drv, buildMode);
 }
 
-/**
- * Register `path` as a temporary GC root, then return if it is already valid;
- * otherwise substitute it, throwing if that fails. Registering the root before
- * the validity check means a concurrent garbage collection cannot delete the
- * path between the check and the caller's use of it.
- */
 void LocalBuilder::ensurePath(const StorePath & path)
 {
     /* Protect existing paths too, before checking validity so that GC cannot
@@ -101,9 +95,6 @@ std::vector<KeyedBuildResult> Worker::buildPathsWithResults(const std::vector<De
     results.reserve(state.size());
 
     for (auto & [req, goalPtr] : state) {
-        /* Goals that were never started or were cancelled keep their
-           default `Cancelled` build result, which callers can
-           distinguish from real failures. */
         results.emplace_back(
             KeyedBuildResult{
                 goalPtr->buildResult,
@@ -132,6 +123,10 @@ BuildResult Worker::buildDerivation(const StorePath & drvPath, const BasicDeriva
 
 void Worker::ensurePath(const StorePath & path)
 {
+    /* Protect existing paths too, before checking validity so that GC cannot
+       delete the path between the check and registering the root. */
+    store.addTempRoot(path);
+
     /* If the path is already valid, we're done. */
     if (store.isValidPath(path))
         return;

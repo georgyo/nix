@@ -1,5 +1,6 @@
 #include "nix/util/json-utils.hh" // IWYU pragma: keep (partial specialization of adl_serialiser)
 #include "nix/cmd/common-eval-args.hh"
+#include "nix/util/system-error.hh"
 #include "nix/fetchers/fetch-settings.hh"
 #include "nix/util/args/root.hh"
 #include "nix/util/current-process.hh"
@@ -556,7 +557,13 @@ void mainWrapped(int argc, char ** argv)
         ensureSignalStack();
 #  endif
         setSentryTag = [](const char * key, const char * value) { sentry_set_tag(key, value); };
-        setSentryTag("nix_command", argc > 0 ? std::string(baseNameOf(argv[0])).c_str() : "");
+        {
+            /* Strip the extension (like `programName` below), since a
+               daemon worker is named `nix-daemon.worker-<client PID>`. */
+            auto command = argc > 0 ? std::string(baseNameOf(argv[0])) : "";
+            command.erase(std::min(command.find_last_of('.'), command.size()));
+            setSentryTag("nix_command", command.c_str());
+        }
 #  ifndef _WIN32
         /* Record the stack size hard limit, to help diagnose stack
            overflows: if it's lower than what the evaluator asks for
@@ -713,7 +720,7 @@ void mainWrapped(int argc, char ** argv)
                 b["experimental-feature"] = info.experimentalFeature;
             builtinsJson[name] = std::move(b);
         }
-        logger->cout("%s", builtinsJson);
+        logger->cout(builtinsJson.dump());
         return;
     }
 

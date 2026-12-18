@@ -46,14 +46,13 @@ HookInstance::HookInstance(const Strings & _buildHook, std::chrono::milliseconds
 
     /* Propagate our trace context to the hook, so that its trace (and,
        through it, the remote builder's) is part of ours. Note: this
-       has to be obtained before forking, since the child gets a
-       different logger. */
-    std::optional<OsStringMap> environment;
-    for (auto & [name, value] : logger->getTraceContext(getCurActivity()))
-        if (name == "traceparent") {
-            environment = getEnvOs();
-            environment->insert_or_assign(OS_STR("TRACEPARENT"), string_to_os_string(value));
-        }
+       is passed via the `TRACEPARENT` environment variable. */
+    auto traceContext = logger->getTraceContext(getCurActivity());
+
+    auto env = getEnvOs();
+    for (auto & [name, value] : traceContext)
+        if (name == "traceparent")
+            env.insert_or_assign(OS_STR("TRACEPARENT"), string_to_os_string(value));
 
     /* Fork the hook. */
     pid = spawnProgram(
@@ -62,7 +61,7 @@ HookInstance::HookInstance(const Strings & _buildHook, std::chrono::milliseconds
             .lookupPath = false,
             .args = args,
             .chdir = "/",
-            .environment = std::move(environment),
+            .environment = std::move(env),
             /* Put the child in a separate session (and thus a separate
                process group) so that it has no controlling terminal (meaning
                that e.g. ssh cannot open /dev/tty) and it doesn't receive
@@ -86,6 +85,8 @@ HookInstance::HookInstance(const Strings & _buildHook, std::chrono::milliseconds
                to read SSH error messages. */
             {.from = builderOut.readSide.get(), .to = 5},
         }));
+
+    using namespace std::chrono_literals;
 
     /* Give custom build hooks the chance to cleanup. */
     /* The hook exits by itself when it sees EOF on its stdin, so on

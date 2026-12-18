@@ -274,6 +274,12 @@ struct ExecChildParams
     if (savedSignalMaskIsSet && sigprocmask(SIG_SETMASK, &savedSignalMask, nullptr) == -1)
         dieWithErrno("restoring signals");
 
+    /* Ignored signals stay ignored across execve(). Note that a vfork
+       child doesn't share its signal dispositions with the parent. */
+    if (unix::savedSignalMaskIsSet && unix::savedSigxfszAction
+        && ::sigaction(SIGXFSZ, &*unix::savedSigxfszAction, nullptr) == -1)
+        dieWithErrno("restoring SIGXFSZ");
+
     if (params.setSid && ::setsid() == -1)
         dieWithErrno("setsid");
 

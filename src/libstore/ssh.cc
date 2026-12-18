@@ -9,8 +9,8 @@
 #include "nix/util/base-n.hh"
 
 #include <array>
-#include <vector>
 #include <map>
+#include <vector>
 
 namespace nix {
 
@@ -320,7 +320,7 @@ std::unique_ptr<SSHMaster::Connection> SSHMaster::startCommand(OsStrings && comm
        it a chance to exit by itself after it sees EOF on its stdin,
        e.g. to export its telemetry, instead of killing it right
        away. */
-#ifndef _WIN32 // TODO: implement kill signal/timeout for Windows `Pid`
+#ifndef _WIN32
     if (fakeSSH) {
         conn->sshPid.setKillSignal(0);
         conn->sshPid.setKillTimeout(std::chrono::seconds(10));
@@ -337,9 +337,9 @@ std::optional<std::filesystem::path> SSHMaster::startMaster()
 
     auto state(state_.lock());
 
-    // Check if the master is still alive before returning the cached socket.
 #ifndef _WIN32
-    if (state->sshMaster) {
+    // Check if the master is still alive before returning the cached socket.
+    if (state->sshMaster != INVALID_DESCRIPTOR) {
         /* Hold the registry lock while checking, since isAlive()
            reaps the master if it has exited, after which its PID may
            be reused. */

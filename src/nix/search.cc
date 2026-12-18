@@ -100,7 +100,7 @@ struct CmdSearch : InstallableValueCommand, MixJSON
             auto attrPathStr = attrPath.to_string(*state);
 
             /*
-            Activity act(*logger, lvlTalkative, actUnknown, fmt("evaluating '%s'", attrPathStr));
+            Activity act(*logger, lvlInfo, actUnknown, fmt("evaluating '%s'", attrPathStr));
             */
             try {
                 auto recurse = [&]() {
@@ -180,7 +180,7 @@ struct CmdSearch : InstallableValueCommand, MixJSON
                             if (description != "")
                                 out += fmt(
                                     "\n  %s", hiliteMatches(description, descriptionMatches, ANSI_GREEN, ANSI_NORMAL));
-                            logger->coutStyled("%s", out);
+                            logger->coutStyled(out);
                         }
                     }
                 }

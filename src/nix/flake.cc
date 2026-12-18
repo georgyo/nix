@@ -986,7 +986,7 @@ struct CmdFlakeShow : FlakeCommand, MixJSON, MixFlakeSchemas
                 if (isLegacy != j.end() && (bool) *isLegacy)
                     s += " " ANSI_WARNING "omitted" ANSI_NORMAL " (use '--legacy' to show)";
 
-                logger->coutStyled("%s", s);
+                logger->coutStyled(s);
 
                 auto children = j.find("children");
 
@@ -1015,7 +1015,7 @@ struct CmdFlakeShow : FlakeCommand, MixJSON, MixFlakeSchemas
                 if (output != child.value().end())
                     render(*output, headerPrefix, nextPrefix);
                 else if (child.value().contains("unknown"))
-                    logger->coutStyled("%s", headerPrefix + ANSI_WARNING " unknown flake output" ANSI_NORMAL);
+                    logger->coutStyled(headerPrefix + ANSI_WARNING " unknown flake output" ANSI_NORMAL);
             }
         }
     }

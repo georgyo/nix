@@ -157,8 +157,11 @@ StorePath Store::writeDerivation(
     RepairFlag repair,
     std::shared_ptr<const Provenance> provenance)
 {
-    auto [suffix, contents, references, path] = infoForDerivation(*this, drv);
-    return asyncPathWriter.addPath(std::move(contents), std::move(suffix), std::move(references), repair, provenance);
+    StorePathSet references;
+    for (const auto & input : drv.inputs)
+        references.insert(input.getBaseStorePath());
+    return asyncPathWriter.addPath(
+        unparse(drv, *this), std::string(drv.name) + drvExtension, references, repair, provenance);
 }
 
 bool isDerivationFileName(std::string_view fileName)
@@ -378,14 +381,14 @@ static void processDerivationOutputPaths(
             throw Error("'builtin:substitute' derivation must have no arguments");
         if (!drv.env.empty())
             throw Error("'builtin:substitute' derivation must have no environment variables");
-        bool hasInputSrcs;
-        if constexpr (std::is_same_v<std::decay_t<decltype(drv.inputs)>, std::set<SingleDerivedPath>>)
-            hasInputSrcs = std::ranges::any_of(drv.inputs, [](const SingleDerivedPath & input) {
-                return std::holds_alternative<SingleDerivedPath::Opaque>(input.raw());
-            });
-        else
-            hasInputSrcs = !drv.inputs.empty();
-        if (hasInputSrcs)
+        /* `drv` is either a `Derivation` or a `BasicDerivation`. */
+        auto hasInputSrcs = [](const auto & inputs) {
+            if constexpr (requires { inputs.srcs; })
+                return !inputs.srcs.empty();
+            else
+                return !inputs.empty();
+        };
+        if (hasInputSrcs(drv.inputs))
             throw Error("'builtin:substitute' derivation must have no inputs");
         /* Check the output types (and the experimental feature). */
         type(drv);

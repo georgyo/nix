@@ -301,7 +301,7 @@ ref<const ValidPathInfo> RestrictedStore::addToStoreScanning(
     HashAlgorithm hashAlgo)
 {
     auto path = next->addToStoreFromDump(
-        dump, name, dumpMethod, hashMethod, hashAlgo, queryAllValidPaths(), RepairFlag::NoRepair, true);
+        dump, name, dumpMethod, hashMethod, hashAlgo, queryAllValidPaths(), RepairFlag::NoRepair, true, nullptr);
     goal.addDependency(path);
     return queryPathInfo(path);
 }

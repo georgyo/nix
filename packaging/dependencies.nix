@@ -16,22 +16,40 @@ in
 scope: {
   inherit stdenv;
 
-  # Don't `madvise(MADV_HUGEPAGE)` the 1 GiB arenas that mimalloc
-  # reserves. With the common kernel setting
-  # `transparent_hugepage/defrag=madvise`, that hint makes every first
-  # touch of a 2 MiB region in the arena attempt a huge page allocation
-  # with synchronous direct compaction. On a machine with fragmented
-  # physical memory this fails almost every time and costs several
-  # milliseconds per fault, which more than doubled the CPU time of
-  # evaluating large flakes. Defining this preprocessor macro only skips
-  # the `madvise()` call. (The cmake option `MI_NO_THP` and the runtime
-  # option `MIMALLOC_ALLOW_THP=0` are not equivalent: they also call
-  # `prctl(PR_SET_THP_DISABLE)`, which disables huge pages for the entire
-  # process and is inherited by the programs that `nix run` etc.
-  # execute.)
-  mimalloc = pkgs.mimalloc.overrideAttrs (attrs: {
-    cmakeFlags = (attrs.cmakeFlags or [ ]) ++ [ "-DMI_EXTRA_CPPDEFS=MI_NO_THP" ];
-  });
+  mimalloc =
+    (
+      if lib.versionAtLeast pkgs.mimalloc.version "3.5.1" then
+        pkgs.mimalloc
+      else
+        pkgs.mimalloc.overrideAttrs rec {
+          version = "3.5.1";
+          src = pkgs.fetchFromGitHub {
+            owner = "microsoft";
+            repo = "mimalloc";
+            tag = "v${version}";
+            hash = "sha256-hljle/jR2hNvy2ikdOna9QZiyqzAuMjNUfC7vxl7g7k=";
+          };
+        }
+    ).overrideAttrs
+      (attrs: {
+        cmakeFlags = (attrs.cmakeFlags or [ ]) ++ [
+          # Don't `madvise(MADV_HUGEPAGE)` the 1 GiB arenas that
+          # mimalloc reserves. With the common kernel setting
+          # `transparent_hugepage/defrag=madvise`, that hint makes
+          # every first touch of a 2 MiB region in the arena attempt
+          # a huge page allocation with synchronous direct compaction.
+          # On a machine with fragmented physical memory this fails
+          # almost every time and costs several milliseconds per
+          # fault, which more than doubled the CPU time of evaluating
+          # large flakes. Defining this preprocessor macro only skips
+          # the `madvise()` call. (The cmake option `MI_NO_THP` and
+          # the runtime option `MIMALLOC_ALLOW_THP=0` are not
+          # equivalent: they also call `prctl(PR_SET_THP_DISABLE)`,
+          # which disables huge pages for the entire process and is
+          # inherited by the programs that `nix run` etc. execute.)
+          "-DMI_EXTRA_CPPDEFS=MI_NO_THP"
+        ];
+      });
 
   boehmgc =
     (pkgs.boehmgc.override {
@@ -173,39 +191,16 @@ scope: {
           }
       );
 
-  # Force the s2n TLS backend in aws-c-io on macOS; Apple SecureTransport is not
-  # fork-safe and crashes daemon workers (NixOS/nix#15857). Override it across
-  # the whole aws-c-* stack so one aws-c-io is shared. These are attributes of
-  # the scope (rather than local to `aws-crt-cpp`) because nix-make links
-  # against the aws-c-* libraries directly, so it must use the same ones.
-  aws-c-io =
-    if !stdenv.hostPlatform.isDarwin then
-      pkgs.aws-c-io
+  sqlite =
+    if !stdenv.hostPlatform.isWindows then
+      pkgs.sqlite
     else
-      pkgs.aws-c-io.overrideAttrs (old: {
-        patches = (old.patches or [ ]) ++ [ ./patches/aws-c-io-s2n-darwin.patch ];
+      pkgs.sqlite.overrideAttrs (prevAttrs: {
+        nativeBuildInputs = lib.filter (x: !(x.pname == "tcl")) prevAttrs.nativeBuildInputs or [ ];
+        configureFlags = (lib.filter (x: !(lib.hasPrefix "--with-tcl" x)) prevAttrs.configureFlags) ++ [
+          "--disable-tcl"
+        ];
       });
-
-  aws-c-http = pkgs.aws-c-http.override { inherit (scope) aws-c-io; };
-
-  aws-c-auth = pkgs.aws-c-auth.override { inherit (scope) aws-c-io aws-c-http; };
-
-  aws-c-event-stream = pkgs.aws-c-event-stream.override { inherit (scope) aws-c-io; };
-
-  aws-c-mqtt = pkgs.aws-c-mqtt.override { inherit (scope) aws-c-io aws-c-http; };
-
-  aws-c-s3 = pkgs.aws-c-s3.override { inherit (scope) aws-c-io aws-c-http aws-c-auth; };
-
-  aws-crt-cpp = pkgs.aws-crt-cpp.override {
-    inherit (scope)
-      aws-c-io
-      aws-c-http
-      aws-c-auth
-      aws-c-event-stream
-      aws-c-mqtt
-      aws-c-s3
-      ;
-  };
 
   libgit2 = pkgs.libgit2.overrideAttrs (
     finalAttrs: prevAttrs: {

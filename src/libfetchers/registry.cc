@@ -172,8 +172,9 @@ static ref<Registry> getGlobalRegistry(const Settings & settings, Store & store)
             return readRegistry(
                 settings,
                 "builtin flake registry",
-#include "builtin-flake-registry.json.gen.hh"
-                ,
+                std::string{
+#embed "builtin-flake-registry.json"
+                },
                 Registry::Global);
         }
     }();

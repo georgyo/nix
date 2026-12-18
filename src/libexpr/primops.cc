@@ -442,8 +442,7 @@ static RegisterPrimOp primop_import(
 /* !!! Should we pass the Pos or the file name too? */
 extern "C" typedef void (*ValueInitializer)(EvalState & state, Value & v);
 
-/* Load a ValueInitializer from a DSO and return whatever it initializes. FIXME: This doesn't
-   work with chroot stores. */
+/* Load a ValueInitializer from a DSO and return whatever it initializes */
 void prim_importNative(EvalState & state, CallSite callSite, Value * const * args, Value & v)
 {
     auto path = state.realisePath(noPos, *args[0]);
@@ -473,7 +472,7 @@ void prim_importNative(EvalState & state, CallSite callSite, Value * const * arg
     /* We don't dlclose because v may be a primop referencing a function in the shared object file */
 }
 
-/* Execute a program and parse its output. FIXME: This doesn't work with chroot stores. */
+/* Execute a program and parse its output */
 void prim_exec(EvalState & state, CallSite callSite, Value * const * args, Value & v)
 {
     state.forceList(*args[0], noPos, "while evaluating the first argument passed to builtins.exec");
@@ -1036,9 +1035,15 @@ static void prim_addErrorContext(EvalState & state, CallSite callSite, Value * c
 
     /* Evaluate the message outside of the catch handler: it may force
        thunks and thereby suspend the current fiber, which is not
-       allowed while an exception is being handled. */
+       allowed while an exception is being handled.
+
+       If evaluating the message in `args[0]` fails, we still rethrow
+       the original error (below), to preserve its type. The type
+       decides whether `tryEval` catches the error; see the
+       documentation of `tryEval`, `throw` and `abort`. */
     std::optional<std::string> message;
-    std::exception_ptr contextError;
+    std::shared_ptr<const Pos> contextErrorPos;
+    std::optional<HintFmt> contextErrorMsg;
     try {
         NixStringContext context;
         message = state
@@ -1050,31 +1055,23 @@ static void prim_addErrorContext(EvalState & state, CallSite callSite, Value * c
                           false,
                           false)
                       .toOwned();
-    } catch (Error &) {
-        contextError = std::current_exception();
+    } catch (Error & contextError) {
+        contextErrorPos = contextError.info().pos;
+        contextErrorMsg = contextError.info().msg;
     }
 
     try {
         std::rethrow_exception(error);
     } catch (Error & e) {
-        /* Rethrow `e` itself, also if evaluating the message in `args[0]`
-           failed, to preserve the type of `e`. The type decides whether
-           `tryEval` catches the error; see the documentation of `tryEval`,
-           `throw` and `abort`. */
         if (message)
             e.addTrace(nullptr, HintFmt(*message), TracePrint::Always);
-        else {
-            try {
-                std::rethrow_exception(contextError);
-            } catch (Error & contextError) {
-                e.addTrace(
-                    std::shared_ptr<const Pos>(contextError.info().pos),
-                    HintFmt(
-                        "while evaluating the error message passed to builtins.addErrorContext, another error occurred: %s",
-                        contextError.info().msg),
-                    TracePrint::Always);
-            }
-        }
+        else
+            e.addTrace(
+                std::move(contextErrorPos),
+                HintFmt(
+                    "while evaluating the error message passed to builtins.addErrorContext, another error occurred: %s",
+                    *contextErrorMsg),
+                TracePrint::Always);
         throw;
     }
 }

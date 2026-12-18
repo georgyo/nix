@@ -149,13 +149,6 @@ std::pair<StorePath, CanonPath> StoreDirConfig::toStorePath(std::string_view pat
         return {parseStorePath(path.substr(0, slash)), CanonPath{path.substr(slash)}};
 }
 
-ref<Builder> Store::getBuilder(std::shared_ptr<Store> evalStore)
-{
-    auto store = ref<Store>(shared_from_this());
-    auto evalStoreRef = evalStore ? ref<Store>(std::move(evalStore)) : store;
-    return make_ref<LocalBuilder>(store, evalStoreRef);
-}
-
 std::expected<std::pair<StorePath, CanonPath>, BadStorePathReason>
 StoreDirConfig::maybeToStorePath(const CanonPath & path) const
 {
@@ -172,6 +165,13 @@ StoreDirConfig::maybeToStorePath(const CanonPath & path) const
             slash == rest.npos ? CanonPath::root
                                : CanonPath(CanonPath::unchecked_t(), std::string(rest.substr(slash)))};
     });
+}
+
+ref<Builder> Store::getBuilder(std::shared_ptr<Store> evalStore)
+{
+    auto store = ref<Store>(shared_from_this());
+    auto evalStoreRef = evalStore ? ref<Store>(std::move(evalStore)) : store;
+    return make_ref<LocalBuilder>(store, evalStoreRef);
 }
 
 std::filesystem::path Store::followLinksToStore(std::string_view _path) const
@@ -580,10 +580,11 @@ bool Store::isValidPath(const StorePath & storePath)
         auto res = diskCache->lookupNarInfo(
             config.getReference().render(/*FIXME withParams=*/false), std::string(storePath.hashPart()));
         if (res.first != NarInfoDiskCache::oUnknown) {
-            pathInfoCache->lock()->upsert(
-                storePath,
-                res.first == NarInfoDiskCache::oInvalid ? PathInfoCacheValue{}
-                                                        : PathInfoCacheValue{.value = res.second});
+            if (pathInfoCache)
+                pathInfoCache->lock()->upsert(
+                    storePath,
+                    res.first == NarInfoDiskCache::oInvalid ? PathInfoCacheValue{}
+                                                            : PathInfoCacheValue{.value = res.second});
             return res.first == NarInfoDiskCache::oValid;
         }
     }
@@ -996,6 +997,42 @@ addCopiedProvenance(std::shared_ptr<const Provenance> provenance, Store & srcSto
     return std::make_shared<const CopiedProvenance>(srcStore.config.getReference().render(false), provenance);
 }
 
+/**
+ * Return the path under which the path described by `info` (obtained
+ * from `srcStore`) is to be added to `dstStore`. This differs from
+ * `info.path` only for content-addressed paths without references
+ * when the two stores have different store directories.
+ */
+static StorePath computeStorePathForDst(const Store & srcStore, const Store & dstStore, const ValidPathInfo & info)
+{
+    if (!info.ca || !info.references.empty())
+        return info.path;
+
+    auto storePathForDst =
+        dstStore.makeFixedOutputPathFromCA(info.path.name(), info.contentAddressWithReferences().value());
+
+    if (storePathForDst != info.path) {
+        /* With the same store directory, the content address must
+           produce the same path. If it doesn't, the source store's
+           metadata is corrupt (e.g. a .narinfo with a wrong 'CA'
+           field). */
+        if (dstStore.storeDir == srcStore.storeDir)
+            throw Error(
+                "path '%s' in '%s' claims to be content-addressed but isn't: its content address '%s' corresponds to path '%s'",
+                srcStore.printStorePath(info.path),
+                srcStore.config.getHumanReadableURI(),
+                renderContentAddress(info.ca),
+                dstStore.printStorePath(storePathForDst));
+        debug(
+            "replaced path '%s' to '%s' for substituter '%s'",
+            srcStore.printStorePath(info.path),
+            dstStore.printStorePath(storePathForDst),
+            dstStore.config.getHumanReadableURI());
+    }
+
+    return storePathForDst;
+}
+
 std::shared_ptr<const ValidPathInfo> copyStorePath(
     Store & srcStore, Store & dstStore, const StorePath & storePath, RepairFlag repair, CheckSigsFlag checkSigs)
 {
@@ -1021,12 +1058,7 @@ std::shared_ptr<const ValidPathInfo> copyStorePath(
     uint64_t total = 0;
 
     // recompute store path on the chance dstStore does it differently
-    if (info->ca && info->references.empty()) {
-        info->path =
-            dstStore.makeFixedOutputPathFromCA(info->path.name(), info->contentAddressWithReferences().value());
-        if (dstStore.storeDir == srcStore.storeDir)
-            assert(info->path == srcInfo->path);
-    }
+    info->path = computeStorePathForDst(srcStore, dstStore, *srcInfo);
 
     info->ultimate = false;
 
@@ -1133,28 +1165,10 @@ std::map<StorePath, StorePath> copyPaths(
 
     Store::PathsSource pathsToCopy;
 
-    auto computeStorePathForDst = [&](const ValidPathInfo & currentPathInfo) -> StorePath {
-        auto storePathForSrc = currentPathInfo.path;
-        auto storePathForDst = storePathForSrc;
-        if (currentPathInfo.ca && currentPathInfo.references.empty()) {
-            storePathForDst = dstStore.makeFixedOutputPathFromCA(
-                currentPathInfo.path.name(), currentPathInfo.contentAddressWithReferences().value());
-            if (dstStore.storeDir == srcStore.storeDir)
-                assert(storePathForDst == storePathForSrc);
-            if (storePathForDst != storePathForSrc)
-                debug(
-                    "replaced path '%s' to '%s' for substituter '%s'",
-                    srcStore.printStorePath(storePathForSrc),
-                    dstStore.printStorePath(storePathForDst),
-                    dstStore.config.getHumanReadableURI());
-        }
-        return storePathForDst;
-    };
-
     for (auto & missingPath : sortedMissing | std::views::reverse) {
         auto info = srcStore.queryPathInfo(missingPath);
 
-        auto storePathForDst = computeStorePathForDst(*info);
+        auto storePathForDst = computeStorePathForDst(srcStore, dstStore, *info);
         pathsMap.insert_or_assign(missingPath, storePathForDst);
 
         ValidPathInfo infoForDst = *info;

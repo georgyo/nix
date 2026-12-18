@@ -5,7 +5,6 @@
 #include "nix/util/file-system.hh"
 #include "nix/store/local-store.hh"
 #include "nix/store/active-builds.hh"
-#include "nix/util/environment-variables.hh"
 #include "nix/util/processes.hh"
 #include "nix/store/builtins.hh"
 #include "nix/util/util.hh"
@@ -16,6 +15,7 @@
 #include "nix/store/build/derivation-env-desugar.hh"
 #include "nix/util/terminal.hh"
 #include "nix/store/filetransfer.hh"
+#include "nix/store/provenance.hh"
 #include "nix/util/system-error.hh"
 
 #include <nlohmann/json.hpp>

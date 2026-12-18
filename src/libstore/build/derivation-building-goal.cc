@@ -19,7 +19,6 @@
 #include "nix/store/local-store.hh" // TODO remove, along with remaining downcasts
 #include "nix/store/outputs-query.hh"
 #include "nix/store/globals.hh"
-#include "nix/util/finally.hh"
 
 #include <chrono>
 #include <algorithm>
@@ -210,19 +209,17 @@ Goal::Co<Goal::ExitCode> DerivationBuildingGoal::init()
         result);
 
     buildResult.inner = std::move(result);
+
+    /* If the result hasn't been reported on the build's activity (see `reportResult()`), e.g. because no build
+       was started, report it now. */
+    if (!resultReported)
+        logBuildResult(
+            0,
+            KeyedBuildResult(
+                buildResult,
+                DerivedPath::Built{.drvPath = makeConstantStorePathRef(drvPath), .outputs = OutputsSpec::All{}}));
+
     worker.updateProgress();
-
-    /* Report the result on the build activity (if any), so that it is
-       attached to the build's span. Results that don't come from an
-       actual build (e.g. dependency failures) are reported on
-       activity 0. */
-    logBuildResult(
-        buildAct ? buildAct->id : 0,
-        KeyedBuildResult(
-            buildResult,
-            DerivedPath::Built{.drvPath = makeConstantStorePathRef(drvPath), .outputs = OutputsSpec::All{}}));
-    buildAct.reset();
-
     co_return exitCode;
 }
 
@@ -721,21 +718,15 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
             worker.store.printStorePath(drvPath));
     msg += fmt(" on '%s'", machineName);
 
-    auto act = make_ref<Activity>(
-        *logger,
-        lvlInfo,
-        actBuild,
-        msg,
-        std::to_array<Logger::Field>({worker.store.printStorePath(drvPath), machineName, 1, 1}),
-        worker.actDerivations.id);
-    buildAct = act.get_ptr();
-    /* If the build throws, release the activity during stack
-       unwinding, so that it is stopped as failed. */
-    Finally releaseBuildAct([&]() {
-        if (std::uncaught_exceptions())
-            buildAct.reset();
-    });
-    std::unique_ptr<BuildLog> buildLog = std::make_unique<BuildLog>(worker.settings.logLines, act);
+    std::unique_ptr<BuildLog> buildLog = std::make_unique<BuildLog>(
+        worker.settings.logLines,
+        std::make_unique<Activity>(
+            *logger,
+            lvlInfo,
+            actBuild,
+            msg,
+            std::to_array<Logger::Field>({worker.store.printStorePath(drvPath), machineName, 1, 1}),
+            worker.actDerivations.id));
     mcRunningBuilds = std::make_unique<MaintainCount<uint64_t>>(worker.runningBuilds);
     worker.updateProgress();
 
@@ -751,7 +742,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
                 logSize += data.size();
                 if (worker.settings.maxLogSize && logSize > worker.settings.maxLogSize) {
                     hook.reset();
-                    co_return logLimitExceeded();
+                    co_return reportResult(logLimitExceeded(), buildLog->act->id);
                 }
                 (*buildLog)(data);
                 if (logFile->sink)
@@ -799,7 +790,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
             break;
         } else if (auto * timeout = std::get_if<std::unique_ptr<TimedOut>>(&event)) {
             hook.reset();
-            co_return std::move(**timeout);
+            co_return reportResult(std::move(**timeout), buildLog->act->id);
         }
     }
 
@@ -834,7 +825,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
 
         /* TODO (once again) support fine-grained error codes, see issue #12641. */
 
-        co_return std::move(e);
+        co_return reportResult(std::move(e), buildLog->act->id);
     }
 
     /* Compute the FS closure of the outputs and register them as
@@ -883,10 +874,12 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
     outputLocks.setDeletion(true);
     outputLocks.unlock();
 
-    co_return BuildResult::Success{
-        .status = BuildResult::Success::Built,
-        .builtOutputs = std::move(builtOutputs),
-    };
+    co_return reportResult(
+        BuildResult::Success{
+            .status = BuildResult::Success::Built,
+            .builtOutputs = std::move(builtOutputs),
+        },
+        buildLog->act->id);
 #endif
 }
 
@@ -900,12 +893,6 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
 {
     co_await yield();
 
-    /* If the build throws, release the activity during stack
-       unwinding, so that it is stopped as failed. */
-    Finally releaseBuildAct([&]() {
-        if (std::uncaught_exceptions())
-            buildAct.reset();
-    });
     std::unique_ptr<BuildLog> buildLog;
     std::unique_ptr<LogFile> logFile;
 
@@ -921,15 +908,15 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
                 : buildMode == bmCheck ? "checking outputs of '%s'"_fmt
                                        : "building '%s'"_fmt,
                 worker.store.printStorePath(drvPath));
-        auto act = make_ref<Activity>(
-            *logger,
-            lvlInfo,
-            actBuild,
-            msg,
-            std::to_array<Logger::Field>({worker.store.printStorePath(drvPath), "", 1, 1}),
-            worker.actDerivations.id);
-        buildAct = act.get_ptr();
-        buildLog = std::make_unique<BuildLog>(worker.settings.logLines, act);
+        buildLog = std::make_unique<BuildLog>(
+            worker.settings.logLines,
+            std::make_unique<Activity>(
+                *logger,
+                lvlInfo,
+                actBuild,
+                msg,
+                std::to_array<Logger::Field>({worker.store.printStorePath(drvPath), "", 1, 1}),
+                worker.actDerivations.id));
         mcRunningBuilds = std::make_unique<MaintainCount<uint64_t>>(worker.runningBuilds);
         worker.updateProgress();
     };
@@ -1120,7 +1107,7 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
                 logSize += output->data.size();
                 if (worker.settings.maxLogSize && logSize > worker.settings.maxLogSize) {
                     builder->killChild();
-                    co_return logLimitExceeded();
+                    co_return reportResult(logLimitExceeded(), buildLog->act->id);
                 }
                 (*buildLog)(output->data);
                 if (logFile->sink)
@@ -1131,7 +1118,7 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
             break;
         } else if (auto * timeout = std::get_if<std::unique_ptr<TimedOut>>(&event)) {
             builder->killChild();
-            co_return std::move(**timeout);
+            co_return reportResult(std::move(**timeout), buildLog->act->id);
         }
     }
 
@@ -1144,14 +1131,16 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
         builder->cleanupBuild(false);
         builder.reset();
         outputLocks.unlock();
-        co_return fixupBuilderFailureErrorMessage(
-            {
-                !derivation::type(*drv).isSandboxed() || diskFull ? BuildResult::Failure::TransientFailure
-                                                                  : BuildResult::Failure::PermanentFailure,
-                status,
-                diskFull ? "\nnote: build failure may have been caused by lack of free disk space" : "",
-            },
-            *buildLog);
+        co_return reportResult(
+            fixupBuilderFailureErrorMessage(
+                {
+                    !derivation::type(*drv).isSandboxed() || diskFull ? BuildResult::Failure::TransientFailure
+                                                                      : BuildResult::Failure::PermanentFailure,
+                    status,
+                    diskFull ? "\nnote: build failure may have been caused by lack of free disk space" : "",
+                },
+                *buildLog),
+            buildLog->act->id);
     }
 
     SingleDrvOutputs builtOutputs;
@@ -1166,11 +1155,11 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
     } catch (BuilderFailureError & e) {
         builder.reset();
         outputLocks.unlock();
-        co_return fixupBuilderFailureErrorMessage(std::move(e), *buildLog);
+        co_return reportResult(fixupBuilderFailureErrorMessage(std::move(e), *buildLog), buildLog->act->id);
     } catch (BuildError & e) {
         builder.reset();
         outputLocks.unlock();
-        co_return std::move(e);
+        co_return reportResult(std::move(e), buildLog->act->id);
     }
     {
         builder.reset();
@@ -1220,11 +1209,13 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
            (unlinked) lock files. */
         outputLocks.setDeletion(true);
         outputLocks.unlock();
-        co_return BuildResult::Success{
-            .status = BuildResult::Success::Built,
-            .builtOutputs = std::move(builtOutputs),
-            .provenance = provenance,
-        };
+        co_return reportResult(
+            BuildResult::Success{
+                .status = BuildResult::Success::Built,
+                .builtOutputs = std::move(builtOutputs),
+                .provenance = provenance,
+            },
+            buildLog->act->id);
     }
 }
 
@@ -1466,6 +1457,22 @@ DerivationBuildingGoal::checkPathValidity(std::map<std::string, InitialOutput> &
     }
 
     return {allValid, validOutputs};
+}
+
+DerivationBuildingGoal::Result DerivationBuildingGoal::reportResult(Result result, ActivityId act)
+{
+    auto res = buildResult;
+    res.inner = result;
+
+    logBuildResult(
+        act,
+        KeyedBuildResult(
+            std::move(res),
+            DerivedPath::Built{.drvPath = makeConstantStorePathRef(drvPath), .outputs = OutputsSpec::All{}}));
+
+    resultReported = true;
+
+    return result;
 }
 
 } // namespace nix

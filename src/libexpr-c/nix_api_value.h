@@ -102,13 +102,12 @@ typedef enum {
      * @see Externals
      */
     NIX_TYPE_EXTERNAL,
-    /** A thunk that caches its failed evaluation
+    /** @brief A thunk whose evaluation failed
      *
-     * Handle it as a thunk: force it with nix_value_force() before reading it.
-     * Some thunks throw immediately. Some are recoverable, in which case they
-     * may still succeed when forced.
-     * Recoverable failures include interruption by the user or a primop error
-     * set with NIX_ERR_RECOVERABLE.
+     * Contains the exception, which is rethrown when the value is forced, e.g. with nix_value_force().
+     *
+     * @note Unlike upstream Nix, Determinate Nix never retries the evaluation, not even for failures caused by
+     * interruption by the user or by a primop error set with NIX_ERR_RECOVERABLE.
      *
      * @since Nix 2.34. Before Nix 2.34, a thunk whose evaluation failed stayed NIX_TYPE_THUNK.
      */

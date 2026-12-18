@@ -113,11 +113,9 @@ static std::pair<FlakeRef, std::string> fromParsedURL(ParsedURL && parsedURL, bo
        files that Nix < 2.20 considers up to date. Input types that
        don't have a `url` attribute (such as `github`) never included
        the `dir` parameter in their attributes, so they're left
-       alone.
-
-       FIXME: flakeref parsing doesn't take fetcher settings anymore,
-       so this uses the global settings. */
-    if (nix::fetchSettings.nix219Compat && dir != "") {
+       alone. Since flake reference parsing no longer takes fetcher
+       settings, this reads the global `fetchSettings`. */
+    if (fetchSettings.nix219Compat && dir != "") {
         if (auto url = fetchers::maybeGetStrAttr(input.attrs, "url")) {
             auto parsedUrlAttr = parseURL(*url, /*lenient=*/true);
             parsedUrlAttr.query.insert_or_assign("dir", dir);
@@ -246,6 +244,7 @@ std::pair<FlakeRef, std::string> parsePathFlakeRefWithFragment(
  */
 static std::optional<std::pair<FlakeRef, std::string>> parseFlakeIdRef(std::string_view url, bool isFlake)
 {
+    /* https://lists.isocpp.org/std-proposals/att-0008/Dxxxx_string_view_support_for_regex.pdf */
     boost::match_results<std::string_view::const_iterator> match;
 
     static boost::regex flakeRegex(

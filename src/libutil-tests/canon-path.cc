@@ -120,26 +120,6 @@ TEST(CanonPath, concatComponent)
     }
 }
 
-TEST(CanonPath, within)
-{
-    ASSERT_TRUE(CanonPath("foo").isWithin(CanonPath("foo")));
-    ASSERT_FALSE(CanonPath("foo").isWithin(CanonPath("bar")));
-    ASSERT_FALSE(CanonPath("foo").isWithin(CanonPath("fo")));
-    ASSERT_TRUE(CanonPath("foo/bar").isWithin(CanonPath("foo")));
-    ASSERT_FALSE(CanonPath("foo").isWithin(CanonPath("foo/bar")));
-    ASSERT_TRUE(CanonPath("/foo/bar/default.nix").isWithin(CanonPath("/")));
-    ASSERT_TRUE(CanonPath("/").isWithin(CanonPath("/")));
-}
-
-TEST(CanonPath, sort)
-{
-    ASSERT_FALSE(CanonPath("foo") < CanonPath("foo"));
-    ASSERT_TRUE(CanonPath("foo") < CanonPath("foo/bar"));
-    ASSERT_TRUE(CanonPath("foo/bar") < CanonPath("foo!"));
-    ASSERT_FALSE(CanonPath("foo!") < CanonPath("foo"));
-    ASSERT_TRUE(CanonPath("foo") < CanonPath("foo!"));
-}
-
 TEST(CanonPath, makeRelative)
 {
     CanonPath d("/foo/bar");

@@ -188,6 +188,10 @@ if get_option('embedded-sandbox-shell')
 elif busybox.found()
   configdata_priv.set_quoted('SANDBOX_SHELL', busybox.full_path())
   configdata_priv.set('HAVE_EMBEDDED_SANDBOX_SHELL', 0)
+else
+  # Always define this, since it's also used by code that is not
+  # Linux-specific (e.g. `DerivationBuilderImpl::getPathsInSandbox()`).
+  configdata_priv.set('HAVE_EMBEDDED_SANDBOX_SHELL', 0)
 endif
 
 prefix = get_option('prefix')
@@ -398,7 +402,6 @@ this_library = library(
   'nixstore',
   sources,
   config_priv_h,
-  soversion : nix_soversion,
   dependencies : deps_public + deps_private + deps_public_no_pkgconfig + deps_private_no_pkgconfig,
   include_directories : include_dirs,
   link_args : linker_export_flags + link_args,

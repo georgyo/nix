@@ -212,7 +212,7 @@ std::vector<AttrPath> InstallableFlake::getAttrPaths(bool useDefaultAttrPath, re
 }
 
 std::vector<ref<eval_cache::AttrCursor>>
-InstallableFlake::getCursors(EvalState & state, AutoCall, bool useDefaultAttrPath)
+InstallableFlake::getCursors(EvalState & state, AutoCall autoCall, bool useDefaultAttrPath)
 {
     auto cache = openEvalCache();
 

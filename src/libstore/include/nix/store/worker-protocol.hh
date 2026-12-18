@@ -158,6 +158,13 @@ struct WorkerProto
     static constexpr std::string_view featureOpenTelemetry = "open-telemetry";
 
     /**
+     * Feature for forwarding string-named activities from the daemon
+     * to the client, using the `STDERR_START_ACTIVITY_STRINGLY`
+     * message.
+     */
+    static constexpr std::string_view featureNamedActivities = "named-activities";
+
+    /**
      * Feature for enabling the `AddToStoreScanning` operation
      */
     static constexpr std::string_view featureAddToStoreScanning = "add-to-store-scanning";
@@ -166,13 +173,6 @@ struct WorkerProto
      * Feature for enabling the `SubmitOutput` operation
      */
     static constexpr std::string_view featureSubmitOutput = "submit-output";
-
-    /**
-     * Feature for forwarding string-named activities from the daemon
-     * to the client, using the `STDERR_START_ACTIVITY_STRINGLY`
-     * message.
-     */
-    static constexpr std::string_view featureNamedActivities = "named-activities";
 
     /**
      * Feature for forwarding field-only results (cf. the
