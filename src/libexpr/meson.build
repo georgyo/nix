@@ -177,4 +177,12 @@ install_headers(headers, subdir : 'nix/expr', preserve_path : true)
 
 libraries_private = []
 
+# `-lwasmtime` is passed via `link_args` (wasmtime has no pkg-config
+# file), so list it here as well. Otherwise the static library's .pc
+# file, which `packaging/components.nix` derives from this one to link
+# the static libraries into the `nix` executable, would lack it.
+if wasmtime_required.enabled()
+  libraries_private += '-lwasmtime'
+endif
+
 subdir('nix-meson-build-support/export')
