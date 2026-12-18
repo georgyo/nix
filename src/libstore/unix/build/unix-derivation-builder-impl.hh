@@ -149,7 +149,7 @@ protected:
 
 public:
 
-    std::optional<Descriptor> startBuild() override;
+    AutoCloseFD startBuild() override;
 
     BuilderExit unprepareBuild() override;
 
@@ -217,27 +217,29 @@ protected:
 
     /**
      * Open the slave side of the pseudoterminal.
+     *
+     * @param builderOut The master side of the pseudoterminal.
      */
-    AutoCloseFD openSlaveNoDup();
+    AutoCloseFD openSlaveNoDup(Descriptor builderOut);
 
     /**
      * Open the slave side of the pseudoterminal and use it as stderr.
      * FIXME: This is called in the child. It should really be called in the parent (except for the dup to stderr),
      * since if the child fails before opening the slave, the parent will hang forever reading from the master. However,
      * opening the slave in the parent causes random failures on macOS. See c536e00c9deeac58bc4b3299dbc702604c32adbe.
+     *
+     * @param builderOut The master side of the pseudoterminal.
      */
-    void openSlave()
-    {
-        auto builderOut = openSlaveNoDup();
-        if (dup2(builderOut.get(), STDERR_FILENO) == -1)
-            throw SysError("cannot pipe standard error into log file");
-    }
+    void openSlave(Descriptor builderOut);
 
     /**
      * Called by prepareBuild() to start the child process for the
      * build. Must set `pid`. The child must call runChild().
+     *
+     * @param builderOut The master side of the pseudoterminal that the
+     * child is to write its output to; see `openSlave`.
      */
-    virtual void startChild();
+    virtual void startChild(Descriptor builderOut);
 
 #if NIX_WITH_AWS_AUTH
     /**
@@ -259,8 +261,11 @@ protected:
 
     /**
      * Process messages send by the sandbox initialization.
+     *
+     * @param builderOut The master side of the pseudoterminal, which
+     * they are read from.
      */
-    void processSandboxSetupMessages();
+    void processSandboxSetupMessages(Descriptor builderOut);
 
 private:
 

@@ -3,6 +3,7 @@
 #include "nix/util/fmt.hh"
 #include "nix/util/signals.hh"
 #include "nix/util/error.hh"
+#include "nix/util/logging.hh"
 
 #include <array>
 #include <cctype>
@@ -10,7 +11,6 @@
 #include <new>
 
 #include <openssl/crypto.h>
-#include <sodium.h>
 #include <boost/lexical_cast.hpp>
 #include <stdint.h>
 
@@ -50,9 +50,6 @@ void initLibUtil()
         }
         // This is not actually the main point of this check, but let's make sure anyway:
         assert(caught);
-
-        if (sodium_init() == -1)
-            throw Error("could not initialise libsodium");
 
         /* Prevent OpenSSL from registering its atexit() handler
            (OPENSSL_cleanup()). If we exit() while other threads that use
@@ -277,9 +274,11 @@ void ignoreExceptionInDestructor(Verbosity lvl)
     try {
         try {
             throw;
-        } catch (Error & e) {
+        } catch (const Error & e) {
             printMsg(lvl, ANSI_RED "error (ignored):" ANSI_NORMAL " %s", e.info().msg);
-        } catch (std::exception & e) {
+        } catch (const Interrupted & e) {
+            /* Do nothing. */
+        } catch (const std::exception & e) {
             printMsg(lvl, ANSI_RED "error (ignored):" ANSI_NORMAL " %s", e.what());
         }
     } catch (...) {

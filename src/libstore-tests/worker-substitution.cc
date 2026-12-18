@@ -81,16 +81,16 @@ TEST_F(WorkerSubstitutionTest, singleStoreObject)
     Worker worker{*dummyStore, *dummyStore};
 
     // Override the substituters to use our dummy store substituter
-    ref<Store> substituterAsStore = substituter;
-    worker.getSubstituters = [substituterAsStore]() -> std::list<ref<Store>> { return {substituterAsStore}; };
+    std::list<ref<Store>> substituters{substituter};
+    worker.getSubstituters = [&substituters]() -> const std::list<ref<Store>> & { return substituters; };
 
     // Create a substitution goal for the path
-    auto goal = worker.makePathSubstitutionGoal(pathInSubstituter);
+    auto goal = worker.makeStoreObjectSubstitutionGoal(pathInSubstituter);
 
     // Run the worker with -j0 semantics (no local builds, only substitution)
     // The worker.run() takes a set of goals
     Goals goals;
-    goals.insert(upcast_goal(goal));
+    goals.push_back(upcast_goal(goal));
     worker.run(goals);
 
     // Snapshot the destination store after (should match the substituter)
@@ -100,7 +100,8 @@ TEST_F(WorkerSubstitutionTest, singleStoreObject)
     ASSERT_TRUE(dummyStore->isValidPath(pathInSubstituter));
 
     // Verify the goal succeeded
-    ASSERT_EQ(upcast_goal(goal)->exitCode, Goal::ecSuccess);
+    ASSERT_TRUE(upcast_goal(goal)->buildResult);
+    ASSERT_TRUE(upcast_goal(goal)->buildResult->tryGetSuccess());
 }
 
 TEST_F(WorkerSubstitutionTest, singleRootStoreObjectWithSingleDepStoreObject)
@@ -153,16 +154,16 @@ TEST_F(WorkerSubstitutionTest, singleRootStoreObjectWithSingleDepStoreObject)
     Worker worker{*dummyStore, *dummyStore};
 
     // Override the substituters to use our dummy store substituter
-    ref<Store> substituterAsStore = substituter;
-    worker.getSubstituters = [substituterAsStore]() -> std::list<ref<Store>> { return {substituterAsStore}; };
+    std::list<ref<Store>> substituters{substituter};
+    worker.getSubstituters = [&substituters]() -> const std::list<ref<Store>> & { return substituters; };
 
     // Create a substitution goal for the main path only
     // The worker should automatically substitute the dependency as well
-    auto goal = worker.makePathSubstitutionGoal(mainPath);
+    auto goal = worker.makeStoreObjectSubstitutionGoal(mainPath);
 
     // Run the worker
     Goals goals;
-    goals.insert(upcast_goal(goal));
+    goals.push_back(upcast_goal(goal));
     worker.run(goals);
 
     // Snapshot the destination store after (should match the substituter)
@@ -173,7 +174,8 @@ TEST_F(WorkerSubstitutionTest, singleRootStoreObjectWithSingleDepStoreObject)
     ASSERT_TRUE(dummyStore->isValidPath(mainPath));
 
     // Verify the goal succeeded
-    ASSERT_EQ(upcast_goal(goal)->exitCode, Goal::ecSuccess);
+    ASSERT_TRUE(upcast_goal(goal)->buildResult);
+    ASSERT_TRUE(upcast_goal(goal)->buildResult->tryGetSuccess());
 }
 
 TEST_F(WorkerSubstitutionTest, floatingDerivationOutput)
@@ -239,8 +241,8 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutput)
     Worker worker{*dummyStore, *dummyStore};
 
     // Override the substituters to use our dummy store substituter
-    ref<Store> substituterAsStore = substituter;
-    worker.getSubstituters = [substituterAsStore]() -> std::list<ref<Store>> { return {substituterAsStore}; };
+    std::list<ref<Store>> substituters{substituter};
+    worker.getSubstituters = [&substituters]() -> const std::list<ref<Store>> & { return substituters; };
 
     // Create a derivation goal for the CA derivation output
     // The worker should substitute the output rather than building
@@ -248,7 +250,7 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutput)
 
     // Run the worker
     Goals goals;
-    goals.insert(upcast_goal(goal));
+    goals.push_back(upcast_goal(goal));
     worker.run(goals);
 
     // Snapshot the destination store after
@@ -263,7 +265,8 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutput)
     ASSERT_EQ(realisation->outPath, outputPath);
 
     // Verify the goal succeeded
-    ASSERT_EQ(upcast_goal(goal)->exitCode, Goal::ecSuccess);
+    ASSERT_TRUE(upcast_goal(goal)->buildResult);
+    ASSERT_TRUE(upcast_goal(goal)->buildResult->tryGetSuccess());
 }
 
 /**
@@ -408,8 +411,8 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutputWithDepDrv)
     Worker worker{*dummyStore, *dummyStore};
 
     // Override the substituters to use our dummy store substituter
-    ref<Store> substituterAsStore = substituter;
-    worker.getSubstituters = [substituterAsStore]() -> std::list<ref<Store>> { return {substituterAsStore}; };
+    std::list<ref<Store>> substituters{substituter};
+    worker.getSubstituters = [&substituters]() -> const std::list<ref<Store>> & { return substituters; };
 
     // Create a derivation goal for the root derivation output
     // The worker should substitute the output rather than building
@@ -417,7 +420,7 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutputWithDepDrv)
 
     // Run the worker
     Goals goals;
-    goals.insert(upcast_goal(goal));
+    goals.push_back(upcast_goal(goal));
     worker.run(goals);
 
     // Snapshot the destination store after
@@ -436,12 +439,13 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutputWithDepDrv)
     ASSERT_TRUE(depRealisation);
     ASSERT_EQ(depRealisation->outPath, depOutputPath);
 
-    // TODO #11928: The dependency's OUTPUT should NOT be fetched (not referenced
-    // by root output). Once #11928 is fixed, change ASSERT_TRUE to ASSERT_FALSE.
-    ASSERT_TRUE(dummyStore->isValidPath(depOutputPath));
+    // The dependency's OUTPUT should NOT be fetched: it is not referenced
+    // by the root output (issue #11928).
+    ASSERT_FALSE(dummyStore->isValidPath(depOutputPath));
 
     // Verify the goal succeeded
-    ASSERT_EQ(upcast_goal(goal)->exitCode, Goal::ecSuccess);
+    ASSERT_TRUE(upcast_goal(goal)->buildResult);
+    ASSERT_TRUE(upcast_goal(goal)->buildResult->tryGetSuccess());
 }
 
 } // namespace nix

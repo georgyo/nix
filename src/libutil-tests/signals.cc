@@ -35,7 +35,7 @@ TEST(SignalCallbacks, deregistrationWaitsForRunningCallback)
         finished = true;
     });
 
-    std::thread trigger([]() { unix::triggerInterrupt(); });
+    std::thread trigger([]() { triggerInterrupt(); });
     started.get_future().wait();
 
     /* Let the callback finish (probably) after deregistration has

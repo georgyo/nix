@@ -79,6 +79,7 @@ suites = [
       'check-reqs.sh',
       'check.sh',
       'chroot-store.sh',
+      'chroot-store-readonly.sh',
       'cli-characterisation.sh',
       'completions.sh',
       'compression-levels.sh',

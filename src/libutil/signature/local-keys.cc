@@ -1,6 +1,5 @@
 #include <nlohmann/json.hpp>
 #include <ranges>
-#include <sodium.h>
 #include <openssl/core_names.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
@@ -239,25 +238,55 @@ std::string SecretKey::toPEM() const
     throw Error("conversion to PEM is not implemented for this key type");
 }
 
+/* The sizes of Ed25519 keys and signatures, in the format that Nix has
+   always used (that of libsodium, which Nix used before OpenSSL). */
+
+/* crypto_sign_SEEDBYTES, size of the private key. */
+static constexpr std::size_t ed25519SeedBytes = 32;
+
+/* crypto_sign_PUBLICKEYBYTES, size of the public key. */
+static constexpr std::size_t ed25519PublicKeyBytes = 32;
+
+/* crypto_sign_SECRETKEYBYTES, 32 bytes is the seed and 32 is the public key. */
+static constexpr std::size_t ed25519SecretKeyBytes = ed25519SeedBytes + ed25519PublicKeyBytes;
+
+/* crypto_sign_BYTES, size of the ed25519 signature. */
+static constexpr std::size_t ed25519SignatureBytes = 64;
+
 struct Ed25519PublicKey : PublicKey
 {
     Ed25519PublicKey(std::string_view name, std::string && _key)
         : PublicKey(name, std::move(_key))
     {
-        assert(key.size() == crypto_sign_PUBLICKEYBYTES);
+        assert(key.size() == ed25519PublicKeyBytes);
     }
 
     bool verifyDetachedAnon(std::string_view data, const Signature & sig) const override
     {
-        if (sig.sig.size() != crypto_sign_BYTES)
+        if (sig.sig.size() != ed25519SignatureBytes)
             return false;
 
-        return crypto_sign_verify_detached(
-                   (unsigned char *) sig.sig.data(),
-                   (unsigned char *) data.data(),
-                   data.size(),
-                   (unsigned char *) key.data())
-               == 0;
+        AutoEVP_PKEY pkey(EVP_PKEY_new_raw_public_key(
+            EVP_PKEY_ED25519, nullptr, reinterpret_cast<const unsigned char *>(key.data()), ed25519PublicKeyBytes));
+        if (!pkey)
+            throw Error("public key is not valid");
+
+        AutoEVP_MD_CTX ctx(EVP_MD_CTX_new());
+        if (!ctx)
+            throw Error("EVP_MD_CTX_new failed");
+
+        if (EVP_DigestVerifyInit(ctx.get(), nullptr, nullptr, nullptr, pkey.get()) != 1)
+            throw Error("EVP_DigestVerifyInit failed");
+
+        /* 1 means that the signature matches, 0 that it doesn't, and
+           anything else that something went wrong. */
+        return EVP_DigestVerify(
+                   ctx.get(),
+                   reinterpret_cast<const unsigned char *>(sig.sig.data()),
+                   sig.sig.size(),
+                   reinterpret_cast<const unsigned char *>(data.data()),
+                   data.size())
+               == 1;
     }
 
     virtual void anchor();
@@ -270,35 +299,69 @@ struct Ed25519SecretKey : SecretKey
     Ed25519SecretKey(std::string_view name, std::string && _key)
         : SecretKey(name, std::move(_key))
     {
-        assert(key.size() == crypto_sign_SECRETKEYBYTES);
+        assert(key.size() == ed25519SecretKeyBytes);
     }
 
     static std::unique_ptr<Ed25519SecretKey> generate(std::string_view name)
     {
-        unsigned char pk[crypto_sign_PUBLICKEYBYTES];
-        unsigned char sk[crypto_sign_SECRETKEYBYTES];
-        if (crypto_sign_keypair(pk, sk) != 0)
-            throw Error("key generation failed");
+        AutoEVP_PKEY_CTX ctx(EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, nullptr));
+        if (!ctx)
+            throw Error("EVP_PKEY_CTX_new_id failed");
 
-        return std::make_unique<Ed25519SecretKey>(name, std::string((char *) sk, crypto_sign_SECRETKEYBYTES));
+        if (EVP_PKEY_keygen_init(ctx.get()) != 1)
+            throw Error("EVP_PKEY_keygen_init failed");
+
+        EVP_PKEY * rawPkey = nullptr;
+        if (EVP_PKEY_keygen(ctx.get(), &rawPkey) != 1)
+            throw Error("key generation failed");
+        AutoEVP_PKEY pkey(rawPkey);
+
+        /* As in libsodium, the secret key is the seed followed by the
+           public key. */
+        std::array<unsigned char, ed25519SecretKeyBytes> sk;
+        size_t skLen = ed25519SeedBytes;
+        if (EVP_PKEY_get_raw_private_key(pkey.get(), sk.data(), &skLen) != 1 || skLen != ed25519SeedBytes)
+            throw Error("extracting the secret Ed25519 key failed");
+        size_t pkLen = ed25519PublicKeyBytes;
+        if (EVP_PKEY_get_raw_public_key(pkey.get(), sk.data() + skLen, &pkLen) != 1 || pkLen != ed25519PublicKeyBytes)
+            throw Error("extracting the public Ed25519 key failed");
+
+        return std::make_unique<Ed25519SecretKey>(name, std::string(reinterpret_cast<const char *>(sk.data()), sk.size()));
     }
 
     Signature signDetached(std::string_view data) const override
     {
-        unsigned char sig[crypto_sign_BYTES];
-        unsigned long long sigLen;
-        crypto_sign_detached(sig, &sigLen, (unsigned char *) data.data(), data.size(), (unsigned char *) key.data());
+        AutoEVP_PKEY pkey(EVP_PKEY_new_raw_private_key(
+            EVP_PKEY_ED25519, nullptr, reinterpret_cast<const unsigned char *>(key.data()), ed25519SeedBytes));
+        if (!pkey)
+            throw Error("secret key is not valid");
+
+        AutoEVP_MD_CTX ctx(EVP_MD_CTX_new());
+        if (!ctx)
+            throw Error("EVP_MD_CTX_new failed");
+
+        if (EVP_DigestSignInit(ctx.get(), nullptr, nullptr, nullptr, pkey.get()) != 1)
+            throw Error("EVP_DigestSignInit failed");
+
+        std::array<unsigned char, ed25519SignatureBytes> sig;
+        size_t sigLen = sig.size();
+        if (EVP_DigestSign(
+                ctx.get(), sig.data(), &sigLen, reinterpret_cast<const unsigned char *>(data.data()), data.size())
+            != 1)
+            throw Error("creating an Ed25519 signature failed");
+        assert(sigLen == sig.size());
+
         return Signature{
             .keyName = name,
-            .sig = std::string((char *) sig, sigLen),
+            .sig = std::string(reinterpret_cast<const char *>(sig.data()), sigLen),
         };
     }
 
     std::unique_ptr<PublicKey> toPublicKey() const override
     {
-        unsigned char pk[crypto_sign_PUBLICKEYBYTES];
-        crypto_sign_ed25519_sk_to_pk(pk, (unsigned char *) key.data());
-        return std::make_unique<Ed25519PublicKey>(name, std::string((char *) pk, crypto_sign_PUBLICKEYBYTES));
+        /* As in libsodium, the public key is the second half of the
+           secret key. */
+        return std::make_unique<Ed25519PublicKey>(name, key.substr(ed25519SeedBytes));
     }
 
     virtual void anchor();
@@ -491,7 +554,7 @@ std::unique_ptr<SecretKey> SecretKey::parse(std::string_view s)
     try {
         auto [name, key] = parseColonBase64(s, "key");
 
-        if (key.size() == crypto_sign_SECRETKEYBYTES)
+        if (key.size() == ed25519SecretKeyBytes)
             return std::make_unique<Ed25519SecretKey>(name, std::move(key));
         else if (auto pkey = parsePrivateKey(key)) {
             auto type = detectOpenSSLKeyType(pkey.get());
@@ -530,7 +593,7 @@ std::unique_ptr<PublicKey> PublicKey::parse(std::string_view s)
     try {
         auto [name, key] = parseColonBase64(s, "key");
 
-        if (key.size() == crypto_sign_PUBLICKEYBYTES)
+        if (key.size() == ed25519PublicKeyBytes)
             return std::make_unique<Ed25519PublicKey>(name, std::move(key));
         else if (auto pkey = parsePublicKey(key)) {
             auto type = detectOpenSSLKeyType(pkey.get());

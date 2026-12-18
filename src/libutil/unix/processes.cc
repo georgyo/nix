@@ -5,16 +5,15 @@
 #include "nix/util/signals.hh"
 #include "nix/util/processes.hh"
 #include "nix/util/finally.hh"
-#include "nix/util/serialise.hh"
 #include "nix/util/config.hh"
 #include "nix/util/system-error.hh"
+#include "nix/util/logging.hh"
+#include "nix/util/util.hh"
 
 #include <cerrno>
 #include <filesystem>
 #include <cstdlib>
 #include <cstring>
-#include <future>
-#include <iostream>
 #include <atomic>
 #include <thread>
 
@@ -110,8 +109,9 @@ int Pid::kill(bool allowInterrupts)
 
     using namespace std::chrono_literals;
 
+    /* By value: `wait` sets `pid` to -1, and a late SIGKILL to -1 would hit every process. */
     if (killTimeout > 0ms && killSignal != SIGKILL)
-        killThread = std::thread([&, target]() {
+        killThread = std::thread([&killed, target, killTimeout = killTimeout]() {
             auto elapsed = 0ms;
             while (elapsed < killTimeout) {
                 std::this_thread::sleep_for(25ms);
@@ -119,7 +119,8 @@ int Pid::kill(bool allowInterrupts)
                 if (killed)
                     return;
             }
-            ::kill(target, SIGKILL);
+            if (!killed)
+                ::kill(target, SIGKILL);
         });
 
     /* Send the requested signal to the child.  If it has its own
@@ -320,18 +321,15 @@ pid_t startProcess(fun<void()> processMain, const ProcessOptions & options)
 
         auto handleException = [&](const std::exception & e) {
             try {
-                std::cerr << options.errorPrefix << e.what() << "\n";
-            } catch (...) {
-                /* The above code likely can't throw, but let's be safe. */
-            }
-
-            try {
                 std::rethrow_exception(std::current_exception());
             } catch (const Error & error) {
                 /* Fish out the exit code. This is used by spawnProgram to report
                    a 127 exit code for housekeeping errors to match posix_spawn. */
                 exitCode = error.info().status;
                 assert(exitCode); /* It really shouldn't be zero. */
+                logError(error.info());
+            } catch (const std::exception & e) {
+                printError(ANSI_RED "error:" ANSI_NORMAL " %s", e.what());
             } catch (...) {
             }
         };

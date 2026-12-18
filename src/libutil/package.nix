@@ -8,7 +8,6 @@
   libarchive,
   libblake3,
   libcpuid,
-  libsodium,
   nlohmann_json,
   openssl,
   zstd,
@@ -45,6 +44,7 @@ mkMesonLibrary (finalAttrs: {
     ./darwin/meson.build
     ./windows/meson.build
     ./windows/include/nix/util/meson.build
+    ./async/meson.build
     (fileset.fileFilter (file: file.hasExt "cc") ./.)
     (fileset.fileFilter (file: file.hasExt "hh") ./.)
   ];
@@ -52,7 +52,6 @@ mkMesonLibrary (finalAttrs: {
   buildInputs = [
     brotli
     libblake3
-    libsodium
     openssl
     zstd
   ]

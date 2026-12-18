@@ -18,6 +18,7 @@
 #include "nix/util/pool.hh"
 #include "nix/util/executable-path.hh"
 #include "nix/util/deleter.hh"
+#include "nix/util/logging.hh"
 
 #include <git2/version.h>
 #include <git2/attr.h>
@@ -29,6 +30,7 @@
 #include <git2/describe.h>
 #include <git2/errors.h>
 #include <git2/global.h>
+#include <git2/ignore.h>
 #include <git2/index.h>
 #include <git2/indexer.h>
 #include <git2/object.h>
@@ -217,8 +219,14 @@ static git_oid hashToOID(const Hash & hash)
            The only failure mode is us specifying an invalid `type` parameter. */
         unreachable();
 #else
-    if (git_oid_fromstr(&oid, hash.gitRev().c_str()))
-        throw GitError("cannot convert '%s' to a Git OID", hash.gitRev());
+    /* Just a helpful suggestion to update the build configuration. */
+    if (hash.algo == HashAlgorithm::SHA256)
+        throw Error("nix needs to be built against libgit2 >= 2.0 for sha256 oid support");
+    if (hash.algo != HashAlgorithm::SHA1)
+        throw Error("unsupported hash algorithm for Git: %s", printHashAlgo(hash.algo));
+    if (git_oid_fromraw(&oid, hash.hash))
+        /* See above for why. */
+        unreachable();
 #endif
     return oid;
 }
@@ -715,6 +723,14 @@ struct GitRepoImpl : GitRepo, std::enable_shared_from_this<GitRepoImpl>
             return target;
 
         return std::nullopt;
+    }
+
+    bool isIgnored(const CanonPath & path) override
+    {
+        int ignored;
+        if (git_ignore_path_is_ignored(&ignored, *this, path.rel_c_str()))
+            throw GitError("checking whether '%s' is ignored", path);
+        return ignored;
     }
 
     std::vector<std::tuple<Submodule, Hash>> getSubmodules(const Hash & rev, bool exportIgnore) override;

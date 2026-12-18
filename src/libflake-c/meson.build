@@ -50,32 +50,17 @@ headers += files('nix_api_flake.h')
 subdir('nix-meson-build-support/export-all-symbols')
 subdir('nix-meson-build-support/windows-version')
 
-# For linking -c bindings into the cli for plugins.
-build_both_libraries = get_option('plugin-c-api')
-
-library_kwargs = {
-  'dependencies' : deps_public + deps_private + deps_public_no_pkgconfig + deps_private_no_pkgconfig,
-  'include_directories' : include_dirs,
-  'link_args' : linker_export_flags,
-  'install' : true,
-}
-
-if build_both_libraries
-  this_libraries = both_libraries(
-    'nixflakec',
-    sources,
-    kwargs : library_kwargs,
-    override_options : [ 'b_lto=false' ],
-  )
-else
-  this_library = library(
-    'nixflakec',
-    sources,
-    kwargs : library_kwargs,
-  )
-endif
-
-plugin_c_api_enabled = build_both_libraries
+this_library = library(
+  'nixflakec',
+  sources,
+  dependencies : deps_public + deps_private + deps_public_no_pkgconfig + deps_private_no_pkgconfig,
+  include_directories : include_dirs,
+  link_args : linker_export_flags,
+  install : true,
+  # Without LTO, as since the C API was first linked into the CLI (`plugin-c-api`,
+  # 828ffb210).
+  override_options : [ 'b_lto=false' ],
+)
 
 install_headers(headers, preserve_path : true)
 

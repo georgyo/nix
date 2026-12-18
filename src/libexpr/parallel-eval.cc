@@ -615,7 +615,7 @@ void Executor::worker(Worker & self)
 {
     ReceiveInterrupts receiveInterrupts;
 
-    unix::interruptCheck = [&]() { return (bool) quit; };
+    interruptCheck = [&]() { return (bool) quit; };
 
     amWorkerThread = true;
     currentWorker = &self;

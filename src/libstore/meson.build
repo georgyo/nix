@@ -81,6 +81,7 @@ check_funcs = [
   'statvfs',
   'open_tree',
   'move_mount',
+  'mount_setattr',
 ]
 foreach funcspec : check_funcs
   define_name = 'HAVE_' + funcspec.underscorify().to_upper()
@@ -289,10 +290,12 @@ sources = files(
   'build/derivation-goal.cc',
   'build/derivation-resolution-goal.cc',
   'build/derivation-trampoline-goal.cc',
-  'build/drv-output-substitution-goal.cc',
+  'build/derived-output-goal.cc',
+  'build/build-trace-trampoline-goal.cc',
+  'build/build-trace-entry-substitution-goal.cc',
   'build/entry-points.cc',
   'build/goal.cc',
-  'build/substitution-goal.cc',
+  'build/store-object-substitution-goal.cc',
   'build/worker.cc',
   'builtins/buildenv.cc',
   'builtins/fetchurl.cc',

@@ -103,6 +103,8 @@ struct GitRepo
     /* Get the ref that HEAD points to. */
     virtual std::optional<std::string> getWorkdirRef() = 0;
 
+    virtual bool isIgnored(const CanonPath & path) = 0;
+
     /**
      * Return the submodules of this repo at the indicated revision,
      * along with the revision of each submodule.
@@ -153,30 +155,6 @@ struct GitRepoPool : merkle::FileSinkBuilder
     static ref<GitRepoPool> create(const std::filesystem::path & path, GitRepo::Options options);
 
     virtual uint64_t getRevCount(const Hash & rev) = 0;
-};
-
-// A helper to ensure that we don't leak objects returned by libgit2.
-template<typename T>
-struct Setter
-{
-    T & t;
-    typename T::pointer p = nullptr;
-
-    Setter(T & t)
-        : t(t)
-    {
-    }
-
-    ~Setter()
-    {
-        if (p)
-            t = T(p);
-    }
-
-    operator typename T::pointer *()
-    {
-        return &p;
-    }
 };
 
 /**

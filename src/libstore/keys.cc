@@ -2,6 +2,7 @@
 #include "nix/store/globals.hh"
 #include "nix/store/keys.hh"
 #include "nix/util/system-error.hh"
+#include "nix/util/logging.hh"
 
 namespace nix {
 
@@ -12,9 +13,14 @@ PublicKeys getDefaultPublicKeys()
     // FIXME: filter duplicates
 
     for (const auto & s : settings.trustedPublicKeys.get()) {
-        auto key = PublicKey::parse(s);
-        auto name = key->name;
-        publicKeys.emplace(name, std::move(key));
+        try {
+            auto key = PublicKey::parse(s);
+            auto name = key->name;
+            publicKeys.emplace(name, std::move(key));
+        } catch (Error & e) {
+            auto name = s.substr(0, s.find(':'));
+            warn("ignoring unsupported or invalid trusted public key '%s'", name);
+        }
     }
 
     // FIXME: keep secret keys in memory (see Store::signRealisation()).
@@ -25,6 +31,8 @@ PublicKeys getDefaultPublicKeys()
         } catch (SystemError & e) {
             /* Ignore unreadable key files. That's normal in a
                multi-user installation. */
+        } catch (Error & e) {
+            warn("ignoring unsupported or invalid secret key file '%s'", secretKeyFile);
         }
     }
 

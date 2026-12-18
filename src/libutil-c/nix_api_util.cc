@@ -202,7 +202,7 @@ nix_err nix_libutil_init(nix_c_context * context) NIXC_NOEXCEPT
     try {
         nix::initLibUtil();
 #ifndef _WIN32
-        nix::unix::startSignalHandlerThread();
+        nix::startSignalHandlerThread();
 #endif
         return NIX_OK;
     }

@@ -544,7 +544,6 @@ struct CmdProvenanceVerify : StorePathsCommand
 
             HashSink hashSink{info->ca->hash.algo};
             FileTransferRequest req(fetchurl->url);
-            req.decompress = false;
             getFileTransfer()->download(std::move(req), hashSink);
             auto hash = hashSink.finish().hash;
 

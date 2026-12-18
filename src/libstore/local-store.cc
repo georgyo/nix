@@ -25,6 +25,7 @@
 #include "nix/store/store-registration.hh"
 #include "nix/util/provenance.hh"
 #include "nix/util/system-error.hh"
+#include "nix/util/logging.hh"
 
 #include <algorithm>
 #include <cstring>
@@ -1676,7 +1677,7 @@ StorePath LocalStore::addToStoreFromDump(
                 case FileIngestionMethod::Git:
                     // doesn't correspond to serialization method, so
                     // this should be unreachable
-                    assert(false);
+                    unreachable();
                 }
             } else {
                 /* Move the temporary path we restored above. */

@@ -6,6 +6,7 @@
 #include "nix/util/source-accessor.hh"
 #include "nix/util/file-system.hh"
 #include "nix/util/system-error.hh"
+#include "nix/util/logging.hh"
 
 #include <boost/unordered/concurrent_flat_set.hpp>
 

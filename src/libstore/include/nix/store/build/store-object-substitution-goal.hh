@@ -1,0 +1,43 @@
+#pragma once
+///@file
+
+#include "nix/store/build/worker.hh"
+#include "nix/store/store-api.hh"
+#include "nix/store/build/goal.hh"
+
+namespace nix {
+
+class StoreObjectSubstitutionGoal : public Goal
+{
+    /**
+     * The store path that should be realised through a substitute.
+     */
+    StorePath storePath;
+
+    /**
+     * @param repair Whether to try to repair a valid path.
+     * @param ca Content address for recomputing the store path.
+     */
+    Co<BuildResult> substitute(RepairFlag repair, std::optional<ContentAddress> ca);
+
+    /**
+     * Report `result` on the activity `act` (see `logBuildResult()`), and return it.
+     */
+    BuildResult reportResult(BuildResult result, ActivityId act);
+
+public:
+    StoreObjectSubstitutionGoal(
+        const StorePath & storePath,
+        Worker & worker,
+        RepairFlag repair = NoRepair,
+        std::optional<ContentAddress> ca = std::nullopt);
+
+    ~StoreObjectSubstitutionGoal();
+
+    const StorePath & getStorePath() const &
+    {
+        return storePath;
+    }
+};
+
+} // namespace nix

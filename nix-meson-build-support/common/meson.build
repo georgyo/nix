@@ -134,6 +134,17 @@ else
   prelink = true
 endif
 
+# Hide some symbols we don't want to export. Consumers will get their
+# own copy and its ok. Technically breaks ODR but it's ok for us.
+add_project_arguments('-fvisibility-inlines-hidden', language : 'cpp')
+# Don't go through the PLT and avoid interposition for our functions.
+# https://reviews.llvm.org/D102453
+# https://fedoraproject.org/wiki/Changes/PythonNoSemanticInterpositionSpeedup
+add_project_arguments('-fno-semantic-interposition', language : 'cpp')
+if cxx.has_define('__ELF__')
+  add_project_link_arguments('-Wl,-Bsymbolic-functions', language : 'cpp')
+endif
+
 subdir('assert-fail')
 subdir('asan-options')
 subdir('cxa-throw')

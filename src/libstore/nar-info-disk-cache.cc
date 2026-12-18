@@ -5,6 +5,7 @@
 #include "nix/store/pathlocks.hh"
 #include "nix/store/globals.hh"
 #include "nix/store/provenance.hh"
+#include "nix/util/logging.hh"
 
 #include <sqlite3.h>
 #include <nlohmann/json.hpp>

@@ -62,6 +62,7 @@ sources = files(
   'nix_api_fetchers.cc',
   'public-key.cc',
   'tarball-cache.cc',
+  'registry.cc',
 )
 
 include_dirs = [ include_directories('.') ]

@@ -109,23 +109,12 @@ struct DerivationTrampolineGoal : public Goal
 
     virtual ~DerivationTrampolineGoal();
 
-    std::string key() override;
-
-    JobCategory jobCategory() const override
-    {
-        return JobCategory::Administration;
-    };
-
 private:
 
     using LoadedDerivation = std::pair<StorePath, Derivation>;
-    using LoadResult = std::variant<LoadedDerivation, BuildResult::Failure>;
-    using Result = std::pair<ExitCode, BuildResult>;
-
-    Co<ExitCode> init(Co<Result> work);
-    Co<LoadResult> loadDerivation();
-    Co<Result> haveToLoadFromStore();
-    Co<Result> haveDerivation(StorePath drvPath, Derivation drv);
+    Co<LoadedDerivation> loadDerivation();
+    Co<BuildResult> haveToLoadFromStore();
+    Co<BuildResult> haveDerivation(StorePath drvPath, Derivation drv);
 
     BuildMode buildMode;
 

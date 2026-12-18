@@ -612,19 +612,12 @@ struct curlFileTransfer : public FileTransfer
         }
 
         int progressCallback(curl_off_t dltotal, curl_off_t dlnow) noexcept
-        try {
+        {
             /* Only need to update progress when something changed. */
             needsProgressUpdate |= (std::tie(dltotal, dlnow) != std::tie(progressExpected, progressDone));
             progressExpected = dltotal;
             progressDone = dlnow;
             return getInterrupted();
-        } catch (nix::Interrupted &) {
-            assert(getInterrupted());
-            return 1;
-        } catch (...) {
-            /* Something really bad happened. Crash, nothing should ever throw anything other than
-               nix::Interrupted. */
-            unreachable();
         }
 
         static int progressCallbackWrapper(
@@ -1373,8 +1366,8 @@ struct curlFileTransfer : public FileTransfer
         /* NOTE(cole-h): the maxQueueSize needs to be >0 or else things will hang */
         assert(maxQueueSize > 0);
 
-/* Cause this thread to be notified on SIGINT. */
-#if !defined(_WIN32) && !defined(IS_STATIC) // TODO need graceful async exit support on Windows?
+        /* Cause this thread to be notified on SIGINT. */
+#ifndef IS_STATIC
         // FIXME(RossComputerGuy): this causes issues on static builds.
         // In particular, it causes a segfault to happen at the end of the program running.
         auto callback = createInterruptCallback([&]() { stopWorkerThread(); });

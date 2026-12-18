@@ -116,8 +116,6 @@ HookInstance::~HookInstance()
                call `kill()` a second time while the kill timeout
                thread is still running. */
             pid.kill(/*allowInterrupts=*/false);
-            if (onKillChild)
-                onKillChild();
         }
     } catch (...) {
         ignoreExceptionInDestructor();

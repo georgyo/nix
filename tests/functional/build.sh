@@ -3,7 +3,8 @@
 source common.sh
 
 # Make sure that 'nix build' returns all outputs by default.
-nix build -f multiple-outputs.nix --json a b --no-link | jq --exit-status '
+json=$(nix build -f multiple-outputs.nix --json a b --no-link)
+echo "$json" | jq --exit-status '
   (.[0] |
     (.drvPath | match(".*multiple-outputs-a.drv")) and
     (.outputs |
@@ -16,6 +17,12 @@ nix build -f multiple-outputs.nix --json a b --no-link | jq --exit-status '
       (keys | length == 1) and
       (.out | match(".*multiple-outputs-b"))))
 '
+
+# These were built, so the results include the start and stop time. (Older
+# daemons lost them.)
+if isDaemonNewer "2.37pre20261210"; then
+    echo "$json" | jq --exit-status 'all(.startTime > 0 and .stopTime >= .startTime)'
+fi
 
 # Duplicate installables should yield one result per command-line
 # argument (not one per argument squared), in command-line order even
@@ -172,11 +179,13 @@ printf "" | nix build --no-link --stdin --json | jq --exit-status '. == []'
 printf "%s\n" "$drv^*" | nix build --no-link --stdin --json | jq --exit-status '.[0]|has("drvPath")'
 
 # --keep-going and FOD
-out="$(nix build -f fod-failing.nix -j1 -L 2>&1)" && status=0 || status=$?
+out="$(nix build -f fod-failing.nix -j1 -L x1 x2 x3 x4 2>&1)" && status=0 || status=$?
 test "$status" = 1
 # Only the hash mismatch error for the first failing goal (x1).
 # The other goals (x2, x3, x4) are cancelled and not reported as failures.
 test "$(<<<"$out" grep -cE '^error:')" = 1
+# Regression test: error messages should not be empty (end with just "failed:")
+<<<"$out" grepQuietInverse -E "^error:.*failed: *$"
 <<<"$out" grepQuiet -E "hash mismatch in fixed-output derivation '.*-x1\\.drv'"
 <<<"$out" grepQuiet -vE "hash mismatch in fixed-output derivation '.*-x3\\.drv'"
 <<<"$out" grepQuiet -vE "hash mismatch in fixed-output derivation '.*-x2\\.drv'"
@@ -233,7 +242,9 @@ fi
 # Only fast-fail should be reported as a failure.
 # Uses fifo for synchronization to ensure deterministic behavior.
 # Requires -j2 so slow and fast-fail run concurrently (fifo deadlocks if serialized).
-if isDaemonNewer "2.34pre" && canUseSandbox && unprivilegedUserNamespacesSupported; then
+# Requires being trusted, as otherwise the daemon ignores the sandbox settings,
+# and with them the fifo.
+if isDaemonNewer "2.34pre" && canUseSandbox && unprivilegedUserNamespacesSupported && isTrustedByAmbientStore; then
     fifoDir="$TEST_ROOT/cancelled-builds-fifo"
     mkdir -p "$fifoDir"
     mkfifo "$fifoDir/fifo"
@@ -254,6 +265,8 @@ if isDaemonNewer "2.34pre" && canUseSandbox && unprivilegedUserNamespacesSupport
         2>&1)" && status=0 || status=$?
     rm -rf "$fifoDir"
     test "$status" = 1
+    # The fifo handshake happened, so slow really was running when it got cancelled.
+    <<<"$out" grepQuiet "fast-fail: slow started, now failing"
     # The error should be for fast-fail, not for cancelled goals
     <<<"$out" grepQuiet -E "Cannot build.*fast-fail"
     # Cancelled goals should NOT appear in error messages (but may appear in "will be built" list)
@@ -284,6 +297,8 @@ if isDaemonNewer "2.34pre" && canUseSandbox && unprivilegedUserNamespacesSupport
         2>&1)" && status=0 || status=$?
     rm -rf "$fifoDir"
     test "$status" = 1
+    # The fifo handshake happened, so slow really was running when it got cancelled.
+    <<<"$out" grepQuiet "fast-fail: slow started, now failing"
     # The error should be for fast-fail, not for cancelled goals
     <<<"$out" grepQuiet -E "Cannot build.*fast-fail"
     # Cancelled goals should NOT appear in error messages

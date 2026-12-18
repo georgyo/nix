@@ -34,6 +34,7 @@ sources = files(
   'alignment.cc',
   'archive.cc',
   'args.cc',
+  'signals.cc',
   'base-n.cc',
   'bump-memory-resource.cc',
   'canon-path-shared.cc',
@@ -89,6 +90,7 @@ sources = files(
   'url.cc',
   'users.cc',
   'util.cc',
+  'with-top.cc',
   'xml-writer.cc',
 )
 

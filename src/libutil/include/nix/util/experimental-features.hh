@@ -26,7 +26,6 @@ enum struct ExperimentalFeature {
     AutoAllocateUids,
     Cgroups,
     DynamicDerivations,
-    ParseTomlTimestamps,
     ReadOnlyLocalStore,
     LocalOverlayStore,
     ConfigurableImpureEnv,

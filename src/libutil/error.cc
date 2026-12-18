@@ -8,6 +8,7 @@
 #include "nix/util/position.hh"
 #include "nix/util/sentry.hh"
 #include "nix/util/demangle.hh"
+#include "nix/util/logging.hh"
 
 #include <cinttypes>
 #include <iostream>

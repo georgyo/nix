@@ -3,7 +3,6 @@
 #include "nix/store/derivations.hh"
 #include "nix/store/derivation/aterm.hh"
 #include "nix/store/outputs-query.hh"
-#include "dotgraph.hh"
 #include "nix/store/globals.hh"
 #include "nix/store/store-open.hh"
 #include "nix/store/store-cast.hh"
@@ -13,7 +12,6 @@
 #include "nix/store/serve-protocol.hh"
 #include "nix/store/serve-protocol-connection.hh"
 #include "nix/main/shared.hh"
-#include "graphml.hh"
 #include "nix/cmd/legacy.hh"
 #include "nix/util/source-accessor.hh"
 #include "nix/store/globals.hh"
@@ -24,6 +22,10 @@
 #include "nix/util/error.hh"
 #include "nix/store/gc-store.hh"
 #include "nix/store/build.hh"
+#include "nix/util/logging.hh"
+
+#include "dotgraph.hh"
+#include "graphml.hh"
 
 #include "man-pages.hh"
 #include "stdio-descriptors-private.hh"

@@ -1,4 +1,5 @@
 #include "nix/store/export-import.hh"
+#include "nix/util/logging.hh"
 #include "nix/util/serialise.hh"
 #include "nix/store/store-api.hh"
 #include "nix/util/archive.hh"

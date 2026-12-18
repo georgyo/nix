@@ -117,9 +117,6 @@ if get_option('default_library') == 'static'
   add_project_arguments('-lz', language : 'cpp')
 endif
 
-sodium = dependency('libsodium', 'sodium')
-deps_private += sodium
-
 brotli = [
   dependency('libbrotlicommon'),
   dependency('libbrotlidec'),
@@ -174,6 +171,7 @@ sources = [ config_priv_h ] + files(
   'archive.cc',
   'args.cc',
   'base-n.cc',
+  'signals.cc',
   'base-nix-32.cc',
   'bump-memory-resource.cc',
   'caching-source-accessor.cc',
@@ -264,6 +262,8 @@ if host_machine.system() == 'windows'
 else
   subdir('unix')
 endif
+
+subdir('async')
 
 subdir('nix-meson-build-support/export-all-symbols')
 subdir('nix-meson-build-support/windows-version')

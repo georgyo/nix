@@ -9,7 +9,7 @@ namespace nix {
 
 DerivationTrampolineGoal::DerivationTrampolineGoal(
     ref<const SingleDerivedPath> drvReq, const OutputsSpec & wantedOutputs, Worker & worker, BuildMode buildMode)
-    : Goal(worker, init(haveToLoadFromStore()))
+    : Goal(worker, haveToLoadFromStore())
     , drvReq(drvReq)
     , wantedOutputs(wantedOutputs)
     , buildMode(buildMode)
@@ -23,7 +23,7 @@ DerivationTrampolineGoal::DerivationTrampolineGoal(
     const Derivation & drv,
     Worker & worker,
     BuildMode buildMode)
-    : Goal(worker, init(haveDerivation(drvPath, drv)))
+    : Goal(worker, haveDerivation(drvPath, drv))
     , drvReq(makeConstantStorePathRef(drvPath))
     , wantedOutputs(wantedOutputs)
     , buildMode(buildMode)
@@ -49,23 +49,6 @@ void DerivationTrampolineGoal::commonInit()
 
 DerivationTrampolineGoal::~DerivationTrampolineGoal() {}
 
-std::string DerivationTrampolineGoal::key()
-{
-    auto pathPartOfReq = [](this const auto & self, const SingleDerivedPath & req) -> StorePath {
-        return std::visit(
-            overloaded{
-                [&](const SingleDerivedPath::Opaque & bo) { return bo.path; },
-                [&](const SingleDerivedPath::Built & bfd) { return self(*bfd.drvPath); },
-            },
-            req.raw());
-    };
-
-    return "da$" + std::string(pathPartOfReq(*drvReq).name()) + "$" + DerivedPath::Built{
-        .drvPath = drvReq,
-        .outputs = wantedOutputs,
-    }.to_string(worker.store);
-}
-
 /**
  * Make `drvPath` a temporary root in both the eval store and the main
  * store, since the derivation can be in either of them (see below).
@@ -77,26 +60,17 @@ static void addDrvTempRoot(Worker & worker, const StorePath & drvPath)
         worker.store.addTempRoot(drvPath);
 }
 
-Goal::Co<Goal::ExitCode> DerivationTrampolineGoal::init(Co<Result> work)
+Goal::Co<BuildResult> DerivationTrampolineGoal::haveToLoadFromStore()
 {
-    auto result = co_await std::move(work);
-    buildResult = std::move(result.second);
-    co_return result.first;
-}
-
-Goal::Co<DerivationTrampolineGoal::Result> DerivationTrampolineGoal::haveToLoadFromStore()
-{
-    auto loadResult = co_await loadDerivation();
-    if (auto * failure = std::get_if<BuildResult::Failure>(&loadResult))
-        co_return Result{ecFailed, BuildResult{.inner = std::move(*failure)}};
-
-    auto [drvPath, drv] = std::get<LoadedDerivation>(std::move(loadResult));
+    auto [drvPath, drv] = co_await loadDerivation();
     co_return co_await haveDerivation(std::move(drvPath), std::move(drv));
 }
 
-Goal::Co<DerivationTrampolineGoal::LoadResult> DerivationTrampolineGoal::loadDerivation()
+Goal::Co<DerivationTrampolineGoal::LoadedDerivation> DerivationTrampolineGoal::loadDerivation()
 {
     trace("need to load derivation from file");
+
+    size_t nrFailed = 0;
 
     /* The first thing to do is to make sure that the derivation
        exists.  If it doesn't, it may be built from another derivation,
@@ -130,13 +104,13 @@ Goal::Co<DerivationTrampolineGoal::LoadResult> DerivationTrampolineGoal::loadDer
     } else {
         trace("need to obtain drv we want to build");
         Goals waitees{worker.makeGoal(DerivedPath::fromSingle(*drvReq))};
-        co_await await(std::move(waitees));
+        nrFailed = co_await await(std::move(waitees));
     }
 
     trace("outer load and build derivation");
 
     if (nrFailed != 0) {
-        co_return BuildResult::Failure{{
+        throw BuildResult::Failure{{
             .status = BuildResult::Failure::DependencyFailed,
             .msg = HintFmt("failed to obtain derivation of '%s'", drvReq->to_string(worker.store)),
         }};
@@ -167,7 +141,7 @@ Goal::Co<DerivationTrampolineGoal::LoadResult> DerivationTrampolineGoal::loadDer
     co_return std::pair{std::move(drvPath), std::move(drv)};
 }
 
-Goal::Co<DerivationTrampolineGoal::Result> DerivationTrampolineGoal::haveDerivation(StorePath drvPath, Derivation drv)
+Goal::Co<BuildResult> DerivationTrampolineGoal::haveDerivation(StorePath drvPath, Derivation drv)
 {
     trace("have derivation, will kick off derivations goals per wanted output");
 
@@ -211,44 +185,38 @@ Goal::Co<DerivationTrampolineGoal::Result> DerivationTrampolineGoal::haveDerivat
                     "output '%s' of derivation '%s' has no store path",
                     outputName,
                     worker.store.printStorePath(drvPath));
-            auto g = upcast_goal(worker.makePathSubstitutionGoal(*outPath));
+            auto g = upcast_goal(worker.makeStoreObjectSubstitutionGoal(*outPath));
             outputGoals.push_back({outputName, *outPath, g});
-            waitees.insert(g);
+            waitees.push_back(g);
         }
 
-        co_await await(std::move(waitees));
+        auto nrFailed = co_await await(std::move(waitees));
 
         if (nrFailed != 0) {
             StringSet failedPaths;
             for (auto & og : outputGoals)
-                if (og.goal->exitCode != ecSuccess)
+                if (!og.goal->buildResult || og.goal->buildResult->tryGetFailure())
                     failedPaths.insert(worker.store.printStorePath(og.outPath));
-            co_return Result{
-                ecFailed,
-                BuildResult{
-                    .inner = BuildResult::Failure{{
-                        .status = BuildResult::Failure::DependencyFailed,
-                        .msg = HintFmt(
-                            "failed to substitute outputs of '%s': %s",
-                            worker.store.printStorePath(drvPath),
-                            concatStringsSep(", ", quoteStrings(failedPaths))),
-                    }}},
-            };
+            co_return BuildResult{
+                .inner = BuildResult::Failure{{
+                    .status = BuildResult::Failure::DependencyFailed,
+                    .msg = HintFmt(
+                        "failed to substitute outputs of '%s': %s",
+                        worker.store.printStorePath(drvPath),
+                        concatStringsSep(", ", quoteStrings(failedPaths))),
+                }}};
         }
 
         SingleDrvOutputs builtOutputs;
         for (auto & og : outputGoals)
             builtOutputs.emplace(og.outputName, UnkeyedRealisation{.outPath = og.outPath});
 
-        co_return Result{
-            ecSuccess,
-            BuildResult{
-                .inner =
-                    BuildResult::Success{
-                        .status = BuildResult::Success::Substituted,
-                        .builtOutputs = std::move(builtOutputs),
-                    },
-            },
+        co_return BuildResult{
+            .inner =
+                BuildResult::Success{
+                    .status = BuildResult::Success::Substituted,
+                    .builtOutputs = std::move(builtOutputs),
+                },
         };
     }
 
@@ -262,37 +230,37 @@ Goal::Co<DerivationTrampolineGoal::Result> DerivationTrampolineGoal::haveDerivat
         auto g = upcast_goal(worker.makeDerivationGoal(drvPath, sharedDrv, output, buildMode, false));
         g->preserveFailure = true;
         /* We will finish with it ourselves, as if we were the derivational goal. */
-        concreteDrvGoals.insert(std::move(g));
+        concreteDrvGoals.push_back(std::move(g));
     }
 
-    co_await await(concreteDrvGoals);
+    auto nrFailed = co_await await(concreteDrvGoals);
 
     trace("outer build done");
 
     if (nrFailed != 0) {
         auto gi = std::ranges::find_if(concreteDrvGoals, [](const GoalPtr & goal) -> bool {
-            auto exitCode = goal->exitCode;
             /* Note that without --keep-going waitees might be cancelled before
                we are woken up. */
-            return exitCode && exitCode != ecSuccess;
+            return goal->buildResult && goal->buildResult->tryGetFailure();
         });
 
         const Goal * g = gi->get();
         assert(gi != concreteDrvGoals.end() && "expected a failing goal");
-        auto exitCode = *g->exitCode;
-        const auto * failure = g->buildResult.tryGetFailure();
+        const auto * failure = g->buildResult->tryGetFailure();
         assert(failure && "failing goal does not report a failed build result");
 
         /* Report the exit status of *some* failing goal. This might not be strictly
            correct, since multiple subgoals can fail independently, but this should be
-           a good enough heuristic without --keep-going. */
-        co_return Result{exitCode, BuildResult{.inner = *failure}};
+           a good enough heuristic without --keep-going. Return its whole result,
+           including the statistics of the build (e.g. its start time and CPU
+           time). */
+        co_return *g->buildResult;
     }
 
     SingleDrvOutputs outputs;
 
     auto successes = std::views::transform(concreteDrvGoals, [](const GoalPtr & a) -> const BuildResult::Success & {
-        auto * success = a->buildResult.tryGetSuccess();
+        auto * success = a->buildResult->tryGetSuccess();
         assert(success && "goal succeeded, but some waitees do not report a successful status");
         return *success;
     });
@@ -326,16 +294,18 @@ Goal::Co<DerivationTrampolineGoal::Result> DerivationTrampolineGoal::haveDerivat
         return toPriority(a) < toPriority(b);
     };
 
-    co_return Result{
-        ecSuccess,
-        BuildResult{
-            .inner =
-                BuildResult::Success{
-                    .status = std::ranges::min(statuses, compareSuccesses),
-                    .builtOutputs = std::move(outputs),
-                },
-        },
+    /* The subgoals are for outputs of the same derivation, so take the statistics of
+       the build (e.g. its start time and CPU time) from the one that built the most.
+       (Others may not have built anything, e.g. if their output was already valid.) */
+    auto mostBuilt = *std::ranges::max_element(
+        concreteDrvGoals, {}, [](const GoalPtr & goal) { return goal->buildResult->timings.timesBuilt; });
+    BuildResult result = *mostBuilt->buildResult;
+    result.inner = BuildResult::Success{
+        .status = std::ranges::min(statuses, compareSuccesses),
+        .builtOutputs = std::move(outputs),
     };
+
+    co_return result;
 }
 
 } // namespace nix

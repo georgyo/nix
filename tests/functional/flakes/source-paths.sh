@@ -16,6 +16,7 @@ cat > "$repo/flake.nix" <<EOF
     z = builtins.readFile ./foo;
     a = import ./foo;
     b = import ./dir;
+    c = builtins.readFile ./ignored;
   };
 }
 EOF
@@ -63,3 +64,8 @@ expectStderr 1 nix eval --expr "builtins.readFile ((builtins.fetchTree { type = 
 narHash=$(nix flake prefetch --json "$repo" | jq -r .locked.narHash)
 expectStderr 1 nix eval --expr "builtins.readFile ((builtins.fetchTree { type = \"git\"; url = \"file://$repo\"; narHash = \"$narHash\"; }) + \"/README.md\")" --impure | grepQuiet "path '.*git+file://$repo.*/README.md' does not exist"
 expectStderr 1 nix eval --expr "builtins.readFile ((builtins.fetchTree { type = \"git\"; url = \"file://$repo\"; narHash = \"$narHash\"; }) + \"/README.md\")" | grepQuiet "path '.*git+file://$repo.*/README.md' does not exist"
+
+echo ignored > "$repo/.gitignore"
+echo 789 > "$repo/ignored"
+
+expectStderr 1 nix eval "$repo#c" | grepQuiet "error: Path 'ignored' in the repository \"$repo\" is ignored by Git."
